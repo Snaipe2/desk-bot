@@ -1,6 +1,6 @@
 // Robô do MetaTrader 5: o app liga, ajusta e acompanha; quem opera é o robô instalado no MetaTrader.
 // A conversa passa por um banco Supabase do próprio usuário. O robô só entra com um código secreto; aqui fica só o resumo (hash) dele.
-function Robo({$,mcp,store,esc,fmt,px,toast,log,dm,hm}){
+function Robo({$,mcp,store,esc,fmt,px,toast,log,dm,hm,som}){
 const W=window.DeskWeb,SB='Supabase',PADRAO={ligado:0,real:0,ouro:1,btc:0,tempo:15,risco:.5,maxops:5,maxperda:3,saida:1,veto:1,carteira:1,juntas:3,todas:1,autolote:0,loteouro:.01,lotebtc:.01,tempos:255,alvos:1,minimo:6};
 // quanto um stop tira da conta com o lote em uso: [lote, %]
 const risco1=(x,c)=>{if(!(x.rm>0))return null;const vm=x.vm||.01,l=c.autolote?Math.max(vm,Math.floor(vm*c.risco/x.rm/vm+1e-7)*vm):Math.max(vm,x.k==='XAU'?c.loteouro:c.lotebtc);return[l,x.rm*l/vm]};
@@ -16,11 +16,11 @@ async function chama(tool,input){if(!mcp())throw Error('Abra o app dentro do Cla
 async function sql(query,ref=P.ref){const p=await chama('execute_sql',{project_id:ref,query}),s=typeof p==='string'?p:p?.result;if(Array.isArray(p))return p;if(Array.isArray(s))return s;
   const m=/<untrusted-data-[^>]*>\s*\n([\s\S]*?)\n\s*<\/untrusted-data-/.exec(s||'');if(!m)throw Error('Resposta inesperada do Supabase');return JSON.parse(m[1])}
 const LER=`select json_build_object('senha',(select count(*) from public.desk_acesso),'robo',(select json_build_object('cfg',cfg,'estado',estado,'idade',extract(epoch from now()-visto)) from public.desk_robo where id=1),'ops',(select coalesce(json_agg(d),'[]') from (select d from public.desk_ops order by fechada desc limit 30) z),'cmds',(select coalesce(json_agg(c),'[]') from (select id,cmd,arg,ok,msg,feito is not null as feito,extract(epoch from now()-criado) as idade from public.desk_cmd order by id desc limit 5) c)) as r`;
-async function ler(){const n=++rodada,r=W?await W.api({a:'ler'}):(await sql(LER))[0]?.r;if(n!==rodada)return;D=r;lidoEm=Date.now();fase=r?.robo?'pronto':'codigo';msg='';avisa()}
+async function ler(){const n=++rodada,r=W?await W.api({a:'ler'}):(await sql(LER))[0]?.r;if(n!==rodada)return;if(r)r.ops=r.ops.filter(x=>x.tempo===undefined||TEMPOS.some(t=>t[0]===+x.tempo));D=r;lidoEm=Date.now();fase=r?.robo?'pronto':'codigo';msg='';avisa()}
 // Compara com a leitura anterior e avisa o que abriu e fechou
 function avisa(){const pos=D.robo?.estado?.pos||[],a=new Map(pos.map(x=>[x.id,x])),ops=new Set(D.ops.map(x=>x.id));
-  if(visto){for(const[id,x]of a)if(!visto.a.has(id)){toast('MetaTrader 5',lado(x.lado)+' '+nome(x.k),x.lado>0?'up':'dn','Entrada '+px(x.e)+', lote '+fmt(x.lote));log('SNIPER','MT5 abriu '+lado(x.lado).toLowerCase()+' de '+nome(x.k)+' em '+px(x.e))}
-    for(const x of D.ops)if(!visto.o.has(x.id)){toast('MetaTrader 5',sin(x.lucro),cor(x.lucro),x.motivo);log('EXIT','MT5 fechou '+x.s+': '+sin(x.lucro)+', '+x.motivo.toLowerCase())}
+  if(visto){for(const[id,x]of a)if(!visto.a.has(id)){som?.();toast('Operação aberta',lado(x.lado)+' '+nome(x.k),x.lado>0?'up':'dn',tn(x.tempo)+' · entrada '+px(x.e)+' · lote '+fmt(x.lote));log('SNIPER','MT5 abriu '+lado(x.lado).toLowerCase()+' de '+nome(x.k)+' em '+px(x.e))}
+    for(const x of D.ops)if(!visto.o.has(x.id)){som?.();toast('Operação fechada',sin(x.lucro),cor(x.lucro),x.s+' '+tn(x.tempo)+' · '+x.motivo);log('EXIT','MT5 fechou '+x.s+': '+sin(x.lucro)+', '+x.motivo.toLowerCase())}
     for(const[id,x]of a){const y=visto.a.get(id);if(y&&x.zero&&!y.zero)log('RISK','MT5: stop de '+nome(x.k)+' foi para a entrada')}}
   const mesa=new Map((D.robo?.estado?.at||[]).map(x=>[x.k+x.tempo,x.acao==='FORA'?0:x.cond]));
   if(visto)for(const x of D.robo?.estado?.at||[]){const y=visto.mesa.get(x.k+x.tempo);if(y!==undefined&&x.acao!=='FORA'&&x.cond>=6&&x.cond>y)log(x.cond===7?'SNIPER':'SCOUT','MT5 '+x.k+' '+tn(x.tempo)+': '+x.cond+' de 7 para '+lado(x.lado).toLowerCase()+(x.cond===7&&x.motivo?', '+x.motivo:''))}
@@ -63,7 +63,7 @@ function desenha(){const el=$('robo');if(!el)return;let h='<div class="hd"><h2>R
     h+=`<button id="roL" role="switch" aria-checked="${!!c.ligado}" data-lig="ligado"><span>${c.ligado?'Ligado':'Desligado'}<small>${c.ligado?on?e.trava?esc(e.trava):pos.length?'Cuidando da operação aberta':'Procurando entradas, mesmo com o app fechado':'Vai trabalhar assim que o MetaTrader responder':'Toque para ligar'}</small></span></button>
 <p class="rs ${on?'up':'dn'}"><b>${on?'MetaTrader conectado':id===null?'Robô ainda não conectou':'MetaTrader sem contato há '+quanto}</b> ${e?`<span>conta ${e.real?'REAL':'demo'} final ${esc(e.conta)}, ${esc(e.corretora)}${e.vps?', no servidor virtual':''}</span>`:''}</p>`;
     if(!on&&id!==null)h+=`<p class="mut">Os números abaixo são da última conversa. Abra o MetaTrader ou confira o servidor virtual. Stop e saída 2 continuam valendo na corretora.</p>`;
-    if(e&&['1.0','1.1','1.2','1.3','1.4','1.5'].includes(e.versao))h+=`<div class="po"><p><b>Tem robô novo: busca lucros pequenos, médios e grandes.</b></p><p class="mut">No computador, copie, tecle F4 no MetaTrader, abra o seu robô, apague tudo, cole e tecle F7. O código de conexão continua o mesmo.</p><button data-x="robo">Copiar o robô novo</button></div>`;
+    if(e&&['1.0','1.1','1.2','1.3','1.4','1.5','1.6'].includes(e.versao))h+=`<div class="po"><p><b>Tem robô novo: não se mistura com outro robô da conta e avisa no celular.</b></p><p class="mut">No computador, copie, tecle F4 no MetaTrader, abra o seu robô, apague tudo, cole e tecle F7. O código de conexão continua o mesmo.</p><button data-x="robo">Copiar o robô novo</button></div>`;
     if(e?.erro)h+=`<p class="amb">${esc(e.erro)}</p>`;
     if(e)h+=`<dl class="num rn">${[['Saldo',din(e.saldo)],['Patrimônio',din(e.patrimonio)],['Hoje',sin(e.dia),cor(e.dia)],['Entradas hoje',c.carteira&&c.todas?e.ops:e.ops+' de '+c.maxops]].map(([k,v,q])=>`<div><dt>${k}</dt><dd class="${q||''}">${v}</dd></div>`).join('')}</dl>`;
     for(const p of pos){const f=fecha[p.id]||fecha['*'];h+=`<div class="po ${p.lado>0?'buy':'sell'}"><div><b>${lado(p.lado)} ${nome(p.k)}</b> <span class="mut">${['Lucro médio','Lucro pequeno','Lucro grande'][+p.tam||0]}, ${fmt(p.lote)} lote, ${tn(p.tempo)}, desde ${dm(p.t*1e3)} ${hm(p.t*1e3)}</span><b class="r num ${cor(p.lucro)}">${sin(p.lucro)}</b></div>

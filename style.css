@@ -110,3 +110,4 @@ table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:ta
 .ra small.ml{display:grid;grid-template-columns:62px 1fr auto;gap:8px;padding:3px 0}.ra small.ml.amb{color:var(--amb)}.ra small.ml.up{color:var(--up)}
 .tp{grid-column:1/-1;font-size:13px;color:var(--mut)}.tp div{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:6px 0}.tp button{min-height:44px;border:1px solid var(--ln);border-radius:8px;background:#14171b;color:var(--mut);font:14px Inter,sans-serif}.tp button[aria-pressed=true]{color:var(--ink);border-color:var(--up);background:color-mix(in srgb,var(--up),transparent 85%)}.tp small{font-size:13px}
 .tp .t3{grid-template-columns:repeat(3,1fr)}
+#avB{flex:1 1 100%}#som [hidden]{display:none}

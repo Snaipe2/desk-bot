@@ -290,6 +290,8 @@ function velasRuins(a){if((a.imovel=imovel(a)))return['Preço do ouro sem movime
   return l.filter(b=>!b.x&&b.t>a.real&&b.h===b.l).length>=5?['Ouro com poucos negócios na fonte reserva']:[]}
 
 /* ---------- alarme sonoro: toca sem parar até apertar OK ---------- */
+// avisos: 'ops' = só quando o robô abre ou fecha uma operação; 'tudo' = também sinais, zonas e simulação
+const AV={v:store.get('avisos','ops')},aviso=(...x)=>{if(AV.v!=='ops')toast(...x)};
 const AL={ctx:null,no:null,l:[],ok:store.get('ok',[]),vib:0,tela:null};
 const chave=a=>a.k+a.tf+a.v.plan.t+a.v.plan.d,somOn=()=>AL.ctx?.state==='running';
 // sirene de 1,2 s em volume máximo, repetida pelo próprio áudio (não depende de temporizador)
@@ -301,7 +303,7 @@ async function ligaSom(){try{if(navigator.audioSession)navigator.audioSession.ty
 function toca(){const c=AL.ctx;if(!c||AL.no)return;if(!somOn()){c.resume().catch(()=>{});if(!somOn())return}
   AL.no=c.createBufferSource();AL.no.buffer=sirene(c);AL.no.loop=true;AL.no.connect(c.destination);AL.no.start()}
 async function acordada(){if(document.hidden||(AL.tela&&!AL.tela.released))return;try{AL.tela=await navigator.wakeLock?.request('screen')}catch(e){AL.tela=null}}
-function alarmar(a){const id=chave(a);if(AL.ok.includes(id)||AL.l.some(x=>x.id===id))return;
+function alarmar(a){if(AV.v==='ops')return;const id=chave(a);if(AL.ok.includes(id)||AL.l.some(x=>x.id===id))return;
   AL.l=AL.l.filter(x=>!x.teste&&x.a!==a);AL.l.push({id,a,h:Date.now(),d:a.v.plan.d,p:a.v.plan});abreAlarme()}
 function abreAlarme(){toca();navigator.vibrate?.([600,200,600]);clearInterval(AL.vib);AL.vib=setInterval(()=>navigator.vibrate?.([600,200,600]),1600);
   const n=$('alarme').hidden;$('alarme').hidden=false;drawAlarme();if(n)$('alOk').focus()}
@@ -313,8 +315,9 @@ function drawAlarme(){if(!AL.l.length)return;
   $('alT').textContent=AL.l[0].teste?'Teste':'Entrada encontrada';$('alS').textContent=AL.no&&somOn()?'':'O navegador bloqueou o som. Toque nesta tela para ouvir.'}
 function paraAlarme(){try{AL.no?.stop()}catch(e){}AL.no=null;clearInterval(AL.vib);navigator.vibrate?.(0);
   AL.ok=[...AL.ok,...AL.l.filter(x=>!x.teste).map(x=>x.id)].slice(-40);store.set('ok',AL.ok);AL.l=[];AL.h='';$('alarme').hidden=true;$('somB').focus()}
-function drawSom(){const on=somOn();$('som').className=on?'up':'amb';$('somT').textContent=on?'Som ligado. Entrada: toca até você apertar OK.'+(ZN.on?' Zona: toque curto.':' Zona: sem som.'):'Som desligado: toque para ligar';$('somB').textContent=on?'Testar':'Ligar som';
-  $('somZ').textContent='Som das zonas: '+(ZN.on?'ligado':'desligado');$('somZ').setAttribute('aria-pressed',ZN.on)}
+function drawSom(){const on=somOn();$('som').className=on?'up':'amb';$('somT').textContent=on?AV.v==='ops'?'Som ligado. Toca quando o robô abre ou fecha uma operação.':'Som ligado. Entrada: toca até você apertar OK.'+(ZN.on?' Zona: toque curto.':' Zona: sem som.'):'Som desligado: toque para ligar';$('somB').textContent=on?'Testar':'Ligar som';
+  $('somZ').textContent='Som das zonas: '+(ZN.on?'ligado':'desligado');$('somZ').setAttribute('aria-pressed',ZN.on);$('somZ').hidden=AV.v==='ops';$('avB').textContent='Avisos: '+(AV.v==='ops'?'só operações':'tudo')}
+$('avB').onclick=()=>{AV.v=AV.v==='ops'?'tudo':'ops';store.set('avisos',AV.v);if(AV.v==='ops'&&AL.l.length)paraAlarme();drawSom()};
 
 /* ---------- aviso de zona: som curto e diferente, uma vez por toque. Zona não é entrada ---------- */
 const ZN={on:store.get('somZona',true),ate:0};
@@ -322,7 +325,7 @@ function sino(c){const r=c.sampleRate,b=c.createBuffer(1,r*1.9|0,r),d=b.getChann
   [[0,784],[.22,1047],[.44,1319],[.95,784],[1.17,1047],[1.39,1319]].forEach(([t0,f])=>{for(let i=t0*r|0,k=0;i<d.length&&k<r*.5;i++,k++){const t=k/r;d[i]+=.6*Math.min(1,t/.005)*Math.exp(-7*t)*(Math.sin(6.2832*f*t)+.35*Math.sin(12.5664*f*t))}});
   for(let i=0;i<d.length;i++)d[i]=Math.max(-.95,Math.min(.95,d[i]));return b}
 // a sirene de entrada tem prioridade: com ela tocando, a zona só aparece na tela
-function tocaZona(){const c=AL.ctx;if(!ZN.on||AL.l.length||AL.no||!c)return false;if(!somOn()){c.resume().catch(()=>{});return false}
+function tocaZona(op){const c=AL.ctx;if(!(op||ZN.on&&AV.v!=='ops')||AL.l.length||AL.no||!c)return false;if(!somOn()){c.resume().catch(()=>{});return false}
   if(c.currentTime<ZN.ate)return true;ZN.ate=c.currentTime+1.9;const n=c.createBufferSource();n.buffer=sino(c);n.connect(c.destination);n.start();navigator.vibrate?.([200,100,200]);return true}
 function vigiaZona(a){const n=Date.now(),v=a.v,L=a.bars.at(-1),p=a.price;
   if(n-a.at>9e4||a.parado||(a.k==='XAU'&&E.goldClosed(n))){a.zs=null;return}
@@ -337,7 +340,7 @@ function vigiaZona(a){const n=Date.now(),v=a.v,L=a.bars.at(-1),p=a.price;
     if(!toca)continue;
     a.za[k]={h:n};const quem=z.s>0?'compradores':'vendedores';a.zt={s:z.s,h:n,de:z.de,ate:z.ate,ja:!o};
     if(!o)continue; // já estava na zona quando o app abriu: mostra, mas não toca
-    tocaZona();toast(C[a.k].name+' '+a.tf,'tocou a zona de '+quem,z.s>0?'up':'dn',px(z.de)+' a '+px(z.ate)+' · ainda não é entrada');log('WHALE',a.k+' tocou zona de '+quem)}
+    tocaZona();aviso(C[a.k].name+' '+a.tf,'tocou a zona de '+quem,z.s>0?'up':'dn',px(z.de)+' a '+px(z.ate)+' · ainda não é entrada');log('WHALE',a.k+' tocou zona de '+quem)}
   a.zs={n,t:L.t,l:L.l,h:L.h,z:at}}
 
 /* ---------- painel da busca contínua ---------- */
@@ -367,10 +370,10 @@ function compute(a){
   if(a.tf===S.tf&&a.v.action==='ENTRAR')alarmar(a);
   if(a.tf===S.tf)vigiaZona(a);
   if(!S.busy&&a.tf===S.tf){S.shown[a.k]=true;const nm=C[a.k].name+' '+a.tf,z=a.v.plan;
-    if(a.v.action==='ENTRAR'&&!(prev?.action==='ENTRAR'&&prev.plan.d===z.d)){toast(nm+(z.d>0?' COMPRA':' VENDA'),'a mercado '+fmt(z.e),z.d>0?'up':'dn','Entre agora · stop '+fmt(z.sl)+' · saídas '+fmt(z.tp1)+' e '+fmt(z.tp2));log('SNIPER',a.k+' entrada liberada')}
+    if(a.v.action==='ENTRAR'&&!(prev?.action==='ENTRAR'&&prev.plan.d===z.d)){aviso(nm+(z.d>0?' COMPRA':' VENDA'),'a mercado '+fmt(z.e),z.d>0?'up':'dn','Entre agora · stop '+fmt(z.sl)+' · saídas '+fmt(z.tp1)+' e '+fmt(z.tp2));log('SNIPER',a.k+' entrada liberada')}
     const vistos=new Set(prev?.bat.map(x=>x.T.t+x.tipo));
     if(prev)for(const x of a.v.bat)if(!vistos.has(x.T.t+x.tipo)&&x.t>=Date.now()-2*a.step){const g=valor(x),sl=x.tipo==='sl',nome=nm+' '+(x.T.d>0?'compra':'venda')+' '+das(x.T.t);
-      toast(nome,sl?'stop loss':x.tipo==='tp1'?'take profit 1':'take profit 2',sl?'dn':'up',sg(g)+' somado ao dia'+(x.tipo==='tp1'?' · feche 50% e leve o stop para '+fmt(x.T.e):''));log(sl?'RISK':'EXIT',a.k+(sl?' stop loss ':' take profit ')+sg(g))}}
+      aviso(nome,sl?'stop loss':x.tipo==='tp1'?'take profit 1':'take profit 2',sl?'dn':'up',sg(g)+' somado ao dia'+(x.tipo==='tp1'?' · feche 50% e leve o stop para '+fmt(x.T.e):''));log(sl?'RISK':'EXIT',a.k+(sl?' stop loss ':' take profit ')+sg(g))}}
 }
 // Lucro do mês somado a cada batida de take profit ou stop loss. Cada entrada arrisca o mesmo valor.
 const valor=x=>S.bank*S.risk/100*x.R,hoje=()=>{const n=new Date();return+new Date(n.getFullYear(),n.getMonth(),n.getDate())},mes=()=>{const n=new Date();return+new Date(n.getFullYear(),n.getMonth(),1)};
@@ -597,7 +600,7 @@ async function analyze(){
     const go=v.action==='ENTRAR';$('shield').hidden=go||S.sel!==a.k;
     $('card').innerHTML=`<b class="${go?(p.d>0?'up':'dn'):'amb'}">${go?L+' A MERCADO':v.action==='ATRASADO'?'ATRASADO':v.action==='VETO'?'VETO':'AGUARDAR'}</b>${v.score} de ${v.nc} condições`;
     log('CHIEF',go?a.k+' '+L.toLowerCase()+' liberada':a.k+' sem entrada agora');
-    toast(C[a.k].name,go?L+' a mercado '+px(p.e):v.action==='ATRASADO'?'não entre atrasado':v.action==='VETO'?'entrada vetada':'aguardar',go?(p.d>0?'up':'dn'):'amb',go?'Stop '+px(p.sl)+' · saídas '+px(p.tp1)+' e '+px(p.tp2):v.score+' de '+v.nc+' condições');
+    aviso(C[a.k].name,go?L+' a mercado '+px(p.e):v.action==='ATRASADO'?'não entre atrasado':v.action==='VETO'?'entrada vetada':'aguardar',go?(p.d>0?'up':'dn'):'amb',go?'Stop '+px(p.sl)+' · saídas '+px(p.tp1)+' e '+px(p.tp2):v.score+' de '+v.nc+' condições');
     setTimeout(()=>{$('card').hidden=$('shield').hidden=true},6000);
   }finally{S.busy=false;panels()}
 }
@@ -631,8 +634,8 @@ let mAnt=null;
 function drawMercado(){const n=Date.now(),a=cur(),m=E.mercado(n),x=ativos().XAU,par=m.aberto&&(x.imovel||x.parado);
   const M=a.k==='BTC'?['on','Mercado aberto','funciona 24 horas, todos os dias']:par?['pausa','Preço parado','pelo calendário está aberto, mas o ouro não se move: pode ser feriado']:m.aberto?['on','Mercado aberto','fecha '+quandoAbre(m.muda)+', em '+falta(m.muda-n)]:['off','Mercado fechado',m.motivo+'. Abre '+quandoAbre(m.muda)+', em '+falta(m.muda-n)],k=M.join();
   if($('merc').dataset.k!==k){$('merc').dataset.k=k;$('merc').className=M[0];$('merc').innerHTML=`<b>${M[1]}</b> <span>${esc(M[2])}</span>`}
-  if(mAnt!==null&&mAnt!==m.aberto){toast('XAU/USD',m.aberto?'mercado aberto':'mercado fechado',m.aberto?'up':'dn',m.aberto?'O ouro voltou a negociar':m.motivo+'. Abre '+quandoAbre(m.muda));log('CHIEF',m.aberto?'Ouro: mercado abriu':'Ouro: mercado fechou');if(x.v)compute(x);panels()}mAnt=m.aberto}
-$('somB').onclick=async()=>{const on=somOn();await ligaSom();if(on&&!AL.l.length){AL.l=[{id:'teste',teste:true}];abreAlarme()}};
+  if(mAnt!==null&&mAnt!==m.aberto){aviso('XAU/USD',m.aberto?'mercado aberto':'mercado fechado',m.aberto?'up':'dn',m.aberto?'O ouro voltou a negociar':m.motivo+'. Abre '+quandoAbre(m.muda));log('CHIEF',m.aberto?'Ouro: mercado abriu':'Ouro: mercado fechou');if(x.v)compute(x);panels()}mAnt=m.aberto}
+$('somB').onclick=async()=>{const on=somOn();await ligaSom();if(on&&AV.v==='ops'){ZN.ate=0;tocaZona(true);return toast('Teste','aviso de operação','up','É assim quando o robô abre ou fecha')}if(on&&!AL.l.length){AL.l=[{id:'teste',teste:true}];abreAlarme()}};
 $('somZ').onclick=async()=>{ZN.on=!ZN.on;store.set('somZona',ZN.on);if(ZN.on){await ligaSom();ZN.ate=0;tocaZona()}drawSom()};
 $('alOk').onclick=e=>{e.stopPropagation();paraAlarme()};
 for(const t of['click','keydown'])addEventListener(t,e=>{if(!e.target.closest?.('#somB,#somZ,#alOk')&&!somOn())ligaSom()},true);
@@ -651,7 +654,7 @@ $('tfs').onclick=e=>{const b=e.target.closest('button');if(!b||S.busy||b.dataset
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.tab=b.dataset.t;store.set('tab',S.tab);tabs();$('tabs').querySelector(`[data-t=${S.tab}]`).focus()};
 $('tab').addEventListener('change',e=>{const x=+e.target.value;if(e.target.id==='iB'&&x>=1)S.bank=x;if(e.target.id==='iR'&&x>0)S.risk=Math.min(5,Math.max(.1,x));e.target.value=e.target.id==='iB'?S.bank:S.risk;store.set('bank',S.bank);store.set('risk',S.risk);panels()});
 panels();tabs();drawMercado();replayEq();requestAnimationFrame(frame);setInterval(loop,1000);setTimeout(idle,1500);
-robo=Robo({$,mcp:()=>mcp,store,esc,fmt,px,toast,log,dm,hm});
+robo=Robo({$,mcp:()=>mcp,store,esc,fmt,px,toast,log,dm,hm,som:()=>tocaZona(true)});
 (async()=>{mcp=await window.claude?.use?.('mcp')??null;
   if(!mcp){for(const a of Object.values(ativos()))a.err='Esta visualização não tem acesso aos conectores';panels();return}
   loop();const w=setInterval(()=>{if(cur().v){clearInterval(w);replayEq();log('SCOUT','Preços reais conectados')}},300)})();

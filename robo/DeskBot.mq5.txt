@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.60"
+#property version   "1.70"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -24,7 +24,7 @@ input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira d
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "1.6"
+#define VERSAO  "1.7"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -493,7 +493,14 @@ bool ContaReal()
 
 bool Meu(const long magico)
   {
-   return(magico>MAGICO && magico<=MAGICO+2*TAMANHO+1440);
+   // só os números que este robô usa: outro robô da conta pode ter um número parecido
+   if(magico<=MAGICO || magico>MAGICO+2*TAMANHO+1440)
+      return(false);
+   int tempo=(int)((magico-MAGICO)%TAMANHO);
+   for(int i=0;i<TEMPOS;i++)
+      if(Minutos(i)==tempo)
+         return(true);
+   return(false);
   }
 
 // o número do robô na ordem guarda o tempo e o tamanho do lucro: 0 médio, 1 pequeno, 2 grande
@@ -1510,3 +1517,28 @@ void OnTimer()
    Ciclo(true);
   }
 //+------------------------------------------------------------------+
+
+// aviso no celular pelo aplicativo do MetaTrader, só quando abre ou fecha uma operação
+void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result)
+  {
+   if(teste || trans.type!=TRADE_TRANSACTION_DEAL_ADD || !TerminalInfoInteger(TERMINAL_NOTIFICATIONS_ENABLED))
+      return;
+   ulong d=trans.deal;
+   if(!HistoryDealSelect(d) || !Meu(HistoryDealGetInteger(d,DEAL_MAGIC)))
+      return;
+   string s=HistoryDealGetString(d,DEAL_SYMBOL);
+   string t="Desk Bot: ";
+   bool compra=HistoryDealGetInteger(d,DEAL_TYPE)==DEAL_TYPE_BUY;
+   if(HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
+     {
+      t+=compra ? "abriu COMPRA " : "abriu VENDA ";
+      t+=s+", "+I(TempoDe(HistoryDealGetInteger(d,DEAL_MAGIC)))+" min";
+     }
+   else
+     {
+      t+=compra ? "fechou VENDA " : "fechou COMPRA ";
+      t+=s+", resultado "+N(HistoryDealGetDouble(d,DEAL_PROFIT)+HistoryDealGetDouble(d,DEAL_SWAP)+HistoryDealGetDouble(d,DEAL_COMMISSION),2);
+     }
+   t+=", lote "+N(HistoryDealGetDouble(d,DEAL_VOLUME),2)+", preço "+N(HistoryDealGetDouble(d,DEAL_PRICE),(int)SymbolInfoInteger(s,SYMBOL_DIGITS));
+   SendNotification(t);
+  }
