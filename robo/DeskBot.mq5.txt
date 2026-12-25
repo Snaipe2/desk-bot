@@ -1,0 +1,1281 @@
+//+------------------------------------------------------------------+
+//| Desk Bot - robô para MetaTrader 5                                |
+//| Mesma regra do app: 7 condições, stop de 2,5 ATR, metade na      |
+//| saída 1 e o resto na saída 2. Quem liga, desliga e ajusta é o    |
+//| app. Só abre ordem em conta real se você liberar no app.         |
+//+------------------------------------------------------------------+
+#property copyright "Desk Bot"
+#property version   "1.00"
+#property description "Cole em Codigo o código de conexão que o app mostra."
+#property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
+
+input string Codigo      = "";    // Código de conexão (copie do app)
+input string SimboloOuro = "";    // Nome do ouro na corretora (vazio = achar sozinho)
+input string SimboloBTC  = "";    // Nome do BTC na corretora (vazio = achar sozinho)
+input int    TesteTempo  = 15;    // Só no testador: tempo em minutos
+input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
+input bool   TesteSaida  = true;  // Só no testador: fechar antes do alvo
+input bool   TesteVeto   = true;  // Só no testador: parar com a regra no prejuízo
+
+#define VERSAO  "1.0"
+#define MAGICO  26120000
+#define AQUECE  800
+#define BARRAS  5000
+#define SL_ATR  2.5
+#define ATRASO  0.3
+
+//==================== MOTOR (igual ao app) =========================
+struct Motor
+  {
+   int      n;
+   datetime t[];
+   double   o[];
+   double   h[];
+   double   l[];
+   double   c[];
+   double   atr[];
+   double   pd[];
+   double   md[];
+   double   adx[];
+   double   rsi[];
+   double   hist[];
+   double   e21[];
+   double   e50[];
+   double   e200[];
+   double   e800[];
+   int      maior[];
+  };
+
+struct Sim
+  {
+   bool     aberta;
+   int      j;
+   double   R;
+  };
+
+struct Placar
+  {
+   int      n;
+   int      ganhos;
+   double   media;
+  };
+
+void Ema(const double &a[],const int n,const int p,double &r[])
+  {
+   ArrayResize(r,n);
+   double k=2.0/(p+1);
+   double e=a[0];
+   for(int i=0;i<n;i++)
+     {
+      e=a[i]*k+e*(1.0-k);
+      r[i]=e;
+     }
+  }
+
+void Rma(const double &a[],const int n,const int p,double &r[])
+  {
+   ArrayResize(r,n);
+   double e=a[0];
+   for(int i=0;i<n;i++)
+     {
+      e=(a[i]+e*(p-1))/p;
+      r[i]=e;
+     }
+  }
+
+// Direção em velas m vezes maiores, só com as velas maiores já fechadas
+void Maior(const Motor &m,const int seg,const int vezes,const int desloc,int &r[])
+  {
+   double s[];
+   int idx[];
+   ArrayResize(s,m.n);
+   ArrayResize(idx,m.n);
+   ArrayResize(r,m.n);
+   int q=0;
+   long ant=-1;
+   for(int i=0;i<m.n;i++)
+     {
+      long g=((long)m.t[i]-desloc)/((long)seg*vezes);
+      if(g!=ant)
+        {
+         s[q]=m.c[i];
+         q++;
+         ant=g;
+        }
+      else
+         s[q-1]=m.c[i];
+      idx[i]=q-2;
+     }
+   double f[];
+   double l[];
+   Ema(s,q,21,f);
+   Ema(s,q,50,l);
+   for(int i=0;i<m.n;i++)
+     {
+      int j=idx[i];
+      r[i]=0;
+      if(j<50)
+         continue;
+      if(f[j]>l[j] && s[j]>l[j])
+         r[i]=1;
+      else
+         if(f[j]<l[j] && s[j]<l[j])
+            r[i]=-1;
+     }
+  }
+
+void Indicadores(Motor &m,const int seg,const int desloc)
+  {
+   int n=m.n;
+   double x[];
+   double y[];
+   double a[];
+   double b[];
+   ArrayResize(x,n);
+   ArrayResize(y,n);
+   for(int i=0;i<n;i++)
+     {
+      double d=i>0 ? m.c[i]-m.c[i-1] : 0.0;
+      x[i]=MathMax(d,0.0);
+      y[i]=MathMax(-d,0.0);
+     }
+   Rma(x,n,14,a);
+   Rma(y,n,14,b);
+   ArrayResize(m.rsi,n);
+   for(int i=0;i<n;i++)
+     {
+      double p=b[i]>0.0 ? b[i] : 0.000000001;
+      m.rsi[i]=100.0-100.0/(1.0+a[i]/p);
+     }
+   for(int i=0;i<n;i++)
+     {
+      x[i]=m.h[i]-m.l[i];
+      if(i>0)
+         x[i]=MathMax(x[i],MathMax(MathAbs(m.h[i]-m.c[i-1]),MathAbs(m.l[i]-m.c[i-1])));
+     }
+   Rma(x,n,14,m.atr);
+   for(int i=0;i<n;i++)
+     {
+      x[i]=0.0;
+      y[i]=0.0;
+      if(i==0)
+         continue;
+      double u=m.h[i]-m.h[i-1];
+      double w=m.l[i-1]-m.l[i];
+      if(u>w && u>0.0)
+         x[i]=u;
+      if(w>u && w>0.0)
+         y[i]=w;
+     }
+   Rma(x,n,14,m.pd);
+   Rma(y,n,14,m.md);
+   for(int i=0;i<n;i++)
+     {
+      double s=m.pd[i]+m.md[i];
+      if(s==0.0)
+         s=1.0;
+      x[i]=100.0*MathAbs(m.pd[i]-m.md[i])/s;
+     }
+   Rma(x,n,14,m.adx);
+   Ema(m.c,n,12,a);
+   Ema(m.c,n,26,b);
+   for(int i=0;i<n;i++)
+      x[i]=a[i]-b[i];
+   Ema(x,n,9,y);
+   ArrayResize(m.hist,n);
+   for(int i=0;i<n;i++)
+      m.hist[i]=x[i]-y[i];
+   Ema(m.c,n,21,m.e21);
+   Ema(m.c,n,50,m.e50);
+   Ema(m.c,n,200,m.e200);
+   Ema(m.c,n,800,m.e800);
+   int m4[];
+   int m16[];
+   Maior(m,seg,4,desloc,m4);
+   Maior(m,seg,16,desloc,m16);
+   ArrayResize(m.maior,n);
+   for(int i=0;i<n;i++)
+      m.maior[i]=m4[i]==m16[i] ? m4[i] : 0;
+  }
+
+// Quantas das 7 condições batem para o lado d (1 compra, -1 venda) na vela fechada i
+int Condicoes(const Motor &m,const int i,const int d)
+  {
+   int k=0;
+   if(d*(m.c[i]-m.e200[i])>0 && d*(m.e50[i]-m.e200[i])>0 && d*(m.e21[i]-m.e50[i])>0)
+      k++;
+   if(d*(m.e200[i]-m.e800[i])>0)
+      k++;
+   if(m.maior[i]==d)
+      k++;
+   if(m.adx[i]>20.0)
+      k++;
+   if((d>0 && m.l[i]<=m.e21[i]) || (d<0 && m.h[i]>=m.e21[i]))
+      k++;
+   if(d*(m.c[i]-m.o[i])>0 && d*(m.c[i]-m.e21[i])>0)
+      k++;
+   if(m.h[i]-m.l[i]<=3.0*m.atr[i])
+      k++;
+   return(k);
+  }
+
+int Sinal(const Motor &m,const int i)
+  {
+   if(Condicoes(m,i,1)==7)
+      return(1);
+   if(Condicoes(m,i,-1)==7)
+      return(-1);
+   return(0);
+  }
+
+// Sinais de que o alvo ficou improvável: 1) perdeu a média de 21, 2) MACD virou e piora, 3) força do outro lado
+int Fraqueza(const Motor &m,const int i,const int d)
+  {
+   int k=0;
+   if(d*(m.c[i]-m.e21[i])<0)
+      k++;
+   if(d*m.hist[i]<0 && d*(m.hist[i]-m.hist[i-1])<0)
+      k++;
+   if(d*(m.pd[i]-m.md[i])<0)
+      k++;
+   return(k);
+  }
+
+void Simula(const Motor &m,const double custo,const int i,const int d,const bool saida,Sim &s)
+  {
+   double e=m.o[i+1];
+   double r=SL_ATR*m.atr[i];
+   double tp1=e+d*r;
+   double tp2=e+d*2.0*r;
+   double stop=e-d*r;
+   double taxa=custo*e/r;
+   bool meia=false;
+   s.aberta=true;
+   s.R=0.0;
+   s.j=m.n;
+   for(int j=i+1;j<m.n;j++)
+     {
+      bool perdeu=d>0 ? m.l[j]<=stop : m.h[j]>=stop;
+      bool foi1=d>0 ? m.h[j]>=tp1 : m.l[j]<=tp1;
+      bool foi2=d>0 ? m.h[j]>=tp2 : m.l[j]<=tp2;
+      if(perdeu)
+        {
+         s.aberta=false;
+         s.j=j;
+         s.R=(meia ? 0.5 : -1.0)-taxa;
+         return;
+        }
+      if(!meia && foi1)
+        {
+         meia=true;
+         stop=e;
+         if(!foi2)
+            continue;
+        }
+      if(meia && foi2)
+        {
+         s.aberta=false;
+         s.j=j;
+         s.R=1.5-taxa;
+         return;
+        }
+      double g=d*(m.c[j]-e)/r;
+      if(saida && j+1<m.n && g>taxa+0.1 && Fraqueza(m,j,d)==3)
+        {
+         double x=d*(m.o[j+1]-e)/r;
+         s.aberta=false;
+         s.j=j+1;
+         s.R=(meia ? 0.5+x/2.0 : x)-taxa;
+         return;
+        }
+     }
+  }
+
+// Resultado da regra no histórico da própria corretora, uma operação por vez
+void Historico(const Motor &m,const double custo,const bool saida,Placar &p)
+  {
+   p.n=0;
+   p.ganhos=0;
+   p.media=0.0;
+   double soma=0.0;
+   for(int i=AQUECE;i<m.n-1;i++)
+     {
+      int d=Sinal(m,i);
+      if(d==0)
+         continue;
+      Sim s;
+      Simula(m,custo,i,d,saida,s);
+      if(s.aberta)
+         break;
+      p.n++;
+      soma+=s.R;
+      if(s.R>0.0)
+         p.ganhos++;
+      i=s.j;
+     }
+   if(p.n>0)
+      p.media=soma/p.n;
+  }
+//==================== FIM DO MOTOR =================================
+
+struct Config
+  {
+   bool     ligado;
+   bool     real;
+   bool     ouro;
+   bool     btc;
+   int      tempo;
+   double   risco;
+   int      maxops;
+   double   maxperda;
+   bool     saida;
+   bool     veto;
+  };
+
+struct Ativo
+  {
+   string   k;        // XAU ou BTC
+   string   s;        // nome na corretora
+   double   custo;
+   int      tempo;    // tempo calculado, em minutos
+   datetime vela;     // abertura da vela atual quando calculou
+   datetime saidaEm;  // última vela em que a saída antecipada foi avaliada
+   int      cond;
+   int      lado;
+   Placar   p;
+   string   acao;
+   string   motivo;
+  };
+
+Config   cfg;
+Ativo    at[2];
+Motor    mo[2];
+string   urlBase="",chave="",token="",instancia="";
+string   erro="",feitos="";
+datetime contato=0;         // último contato com o app (hora local)
+datetime tentou=0;
+datetime opsEm=0;
+int      falhas=0;
+long     ultimoCmd=0;
+bool     espera=false,teste=false;
+bool     confirmar=false;
+
+//---------------------------------------------------------------- útil
+string N(const double x,const int d)
+  {
+   if(!MathIsValidNumber(x))
+      return("0");
+   return(DoubleToString(x,d));
+  }
+
+string I(const long x)
+  {
+   return(IntegerToString(x));
+  }
+
+string J(const string x)
+  {
+   string s=x;
+   StringReplace(s,"\\","\\\\");
+   StringReplace(s,"\"","\\\"");
+   StringReplace(s,"\n"," ");
+   StringReplace(s,"\r"," ");
+   StringReplace(s,"\t"," ");
+   return("\""+s+"\"");
+  }
+
+string B(const bool x)
+  {
+   string s="false";
+   if(x)
+      s="true";
+   return(s);
+  }
+
+ENUM_TIMEFRAMES Periodo(const int m)
+  {
+   if(m==1)
+      return(PERIOD_M1);
+   if(m==5)
+      return(PERIOD_M5);
+   if(m==30)
+      return(PERIOD_M30);
+   if(m==60)
+      return(PERIOD_H1);
+   if(m==120)
+      return(PERIOD_H2);
+   if(m==240)
+      return(PERIOD_H4);
+   if(m==1440)
+      return(PERIOD_D1);
+   return(PERIOD_M15);
+  }
+
+int Desloc()
+  {
+   return((int)MathRound((double)((long)TimeTradeServer()-(long)TimeGMT())/1800.0)*1800);
+  }
+
+long Utc(const datetime t)
+  {
+   return((long)t-Desloc());
+  }
+
+bool ContaReal()
+  {
+   return(AccountInfoInteger(ACCOUNT_TRADE_MODE)==ACCOUNT_TRADE_MODE_REAL);
+  }
+
+bool Meu(const long magico)
+  {
+   return(magico>MAGICO && magico<=MAGICO+1440);
+  }
+
+string AchaSimbolo(const string a,const string b)
+  {
+   string melhor="";
+   int nota=1000;
+   int total=SymbolsTotal(false);
+   for(int i=0;i<total;i++)
+     {
+      string s=SymbolName(i,false);
+      string u=s;
+      StringToUpper(u);
+      int v=1000;
+      if(StringFind(u,a)==0)
+         v=StringLen(u)-StringLen(a);
+      else
+         if(StringFind(u,b)==0 && StringLen(u)<=StringLen(b)+2)
+            v=50+StringLen(u)-StringLen(b);
+      if(v>=1000)
+         continue;
+      if(SymbolInfoInteger(s,SYMBOL_TRADE_MODE)!=SYMBOL_TRADE_MODE_FULL)
+         v+=500;
+      if(v<nota)
+        {
+         nota=v;
+         melhor=s;
+        }
+     }
+   return(melhor);
+  }
+
+//---------------------------------------------------------------- ordens
+bool Envia(MqlTradeRequest &q,string &falha)
+  {
+   int tipos=(int)SymbolInfoInteger(q.symbol,SYMBOL_FILLING_MODE);
+   if((tipos&SYMBOL_FILLING_FOK)==SYMBOL_FILLING_FOK)
+      q.type_filling=ORDER_FILLING_FOK;
+   else
+      if((tipos&SYMBOL_FILLING_IOC)==SYMBOL_FILLING_IOC)
+         q.type_filling=ORDER_FILLING_IOC;
+      else
+         q.type_filling=ORDER_FILLING_RETURN;
+   MqlTradeResult z;
+   ZeroMemory(z);
+   ResetLastError();
+   bool ok=OrderSend(q,z);
+   if(ok && (z.retcode==TRADE_RETCODE_DONE || z.retcode==TRADE_RETCODE_DONE_PARTIAL || z.retcode==TRADE_RETCODE_PLACED || z.retcode==TRADE_RETCODE_NO_CHANGES))
+      return(true);
+   falha="corretora recusou ("+I((long)z.retcode)+" "+z.comment+")";
+   Print("Desk Bot: ",falha);
+   return(false);
+  }
+
+double ArredondaLote(const string s,const double v)
+  {
+   double passo=SymbolInfoDouble(s,SYMBOL_VOLUME_STEP);
+   if(passo<=0.0)
+      passo=0.01;
+   return(NormalizeDouble(MathFloor(v/passo+0.0000001)*passo,8));
+  }
+
+// Fecha a posição inteira (lote=0) ou parte dela
+bool Fecha(const ulong ticket,const double lote,const string porque,string &falha)
+  {
+   if(!PositionSelectByTicket(ticket))
+     {
+      falha="posição não existe mais";
+      return(false);
+     }
+   string s=PositionGetString(POSITION_SYMBOL);
+   double v=PositionGetDouble(POSITION_VOLUME);
+   bool compra=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY;
+   MqlTradeRequest q;
+   ZeroMemory(q);
+   q.action=TRADE_ACTION_DEAL;
+   q.position=ticket;
+   q.symbol=s;
+   q.magic=(ulong)PositionGetInteger(POSITION_MAGIC);
+   q.volume=lote>0.0 ? MathMin(lote,v) : v;
+   q.type=compra ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+   q.price=SymbolInfoDouble(s,compra ? SYMBOL_BID : SYMBOL_ASK);
+   q.deviation=50;
+   q.comment=porque;
+   confirmar=true;
+   return(Envia(q,falha));
+  }
+
+bool MoveStop(const ulong ticket,const string s,const double sl,const double tp,string &falha)
+  {
+   MqlTradeRequest q;
+   ZeroMemory(q);
+   q.action=TRADE_ACTION_SLTP;
+   q.position=ticket;
+   q.symbol=s;
+   q.sl=NormalizeDouble(sl,(int)SymbolInfoInteger(s,SYMBOL_DIGITS));
+   q.tp=tp;
+   return(Envia(q,falha));
+  }
+
+double LoteInicial(const long id)
+  {
+   double v=0.0;
+   if(!HistorySelectByPosition(id))
+      return(0.0);
+   int n=HistoryDealsTotal();
+   for(int i=0;i<n;i++)
+     {
+      ulong d=HistoryDealGetTicket(i);
+      if(HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
+         v+=HistoryDealGetDouble(d,DEAL_VOLUME);
+     }
+   return(v);
+  }
+
+//---------------------------------------------------------------- cálculo
+bool Calcula(const int x,const int tempo)
+  {
+   string s=at[x].s;
+   if(s=="")
+      return(false);
+   ENUM_TIMEFRAMES tf=Periodo(tempo);
+   datetime agora=(datetime)SeriesInfoInteger(s,tf,SERIES_LASTBAR_DATE);
+   if(agora>0 && at[x].tempo==tempo && at[x].vela==agora && mo[x].n>0)
+      return(true);
+   MqlRates r[];
+   ArraySetAsSeries(r,false);
+   int n=CopyRates(s,tf,0,BARRAS,r);
+   if(n<AQUECE+100)
+     {
+      mo[x].n=0;
+      return(false);
+     }
+   mo[x].n=n;
+   ArrayResize(mo[x].t,n);
+   ArrayResize(mo[x].o,n);
+   ArrayResize(mo[x].h,n);
+   ArrayResize(mo[x].l,n);
+   ArrayResize(mo[x].c,n);
+   for(int i=0;i<n;i++)
+     {
+      mo[x].t[i]=r[i].time;
+      mo[x].o[i]=r[i].open;
+      mo[x].h[i]=r[i].high;
+      mo[x].l[i]=r[i].low;
+      mo[x].c[i]=r[i].close;
+     }
+   Indicadores(mo[x],tempo*60,Desloc());
+   Historico(mo[x],at[x].custo,cfg.saida,at[x].p);
+   at[x].tempo=tempo;
+   at[x].vela=r[n-1].time;
+   int i=n-2;
+   at[x].lado=mo[x].e50[i]>mo[x].e200[i] ? 1 : -1;
+   at[x].cond=Condicoes(mo[x],i,at[x].lado);
+   return(true);
+  }
+
+//---------------------------------------------------------------- posição aberta
+// Devolve o tempo (minutos) da posição do robô neste símbolo, 0 se não há, -1 se há posição de outra origem que impede entrar
+int TemPosicao(const string s)
+  {
+   int r=0;
+   bool hedge=AccountInfoInteger(ACCOUNT_MARGIN_MODE)==ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+     {
+      ulong t=PositionGetTicket(i);
+      if(t==0 || PositionGetString(POSITION_SYMBOL)!=s)
+         continue;
+      long m=PositionGetInteger(POSITION_MAGIC);
+      if(Meu(m))
+         return((int)(m-MAGICO));
+      if(!hedge)
+         r=-1;
+     }
+   return(r);
+  }
+
+void Cuida(const int x)
+  {
+   string s=at[x].s;
+   for(int k=PositionsTotal()-1;k>=0;k--)
+     {
+      ulong t=PositionGetTicket(k);
+      if(t==0 || PositionGetString(POSITION_SYMBOL)!=s || !Meu(PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      int d=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? 1 : -1;
+      int tempo=(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO);
+      double e=PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
+      double v=PositionGetDouble(POSITION_VOLUME);
+      double lucro=PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP);
+      long id=PositionGetInteger(POSITION_IDENTIFIER);
+      datetime abriu=(datetime)PositionGetInteger(POSITION_TIME);
+      double preco=SymbolInfoDouble(s,d>0 ? SYMBOL_BID : SYMBOL_ASK);
+      double r=MathAbs(tp-e)/2.0;
+      if(tp<=0.0 || r<=0.0 || preco<=0.0)
+         continue;
+      double ponto=SymbolInfoDouble(s,SYMBOL_POINT);
+      double anda=d*(preco-e);
+      bool zero=sl>0.0 && d*(sl-e)>=-2.0*ponto;
+      string f="";
+      // saída 1: metade fora e stop na entrada
+      if(anda>=r && !zero)
+        {
+         if(MoveStop(t,s,e,tp,f))
+            zero=true;
+         else
+            erro="stop na entrada: "+f;
+        }
+      if(zero && anda>0.0)
+        {
+         double ini=LoteInicial(id);
+         double meia=ArredondaLote(s,ini/2.0);
+         double minimo=SymbolInfoDouble(s,SYMBOL_VOLUME_MIN);
+         if(ini>0.0 && v>ini-0.0000001 && meia>=minimo && v-meia>=minimo-0.0000001)
+           {
+            if(!Fecha(t,meia,"DeskBot saida 1",f))
+               erro="saída 1: "+f;
+            continue;
+           }
+        }
+      // alvo improvável: decide uma vez por vela fechada, só com lucro
+      if(!cfg.saida || !Calcula(x,tempo))
+         continue;
+      int i=mo[x].n-2;
+      if(at[x].saidaEm==mo[x].t[i] || (long)mo[x].t[i]+tempo*60<=(long)abriu)
+         continue;
+      double g=d*(mo[x].c[i]-e)/r;
+      double taxa=at[x].custo*e/r;
+      if(g>taxa+0.1 && anda/r>taxa && lucro>0.0 && Fraqueza(mo[x],i,d)==3)
+        {
+         if(!Fecha(t,0.0,"DeskBot antes do alvo",f))
+           {
+            erro="fechar antes do alvo: "+f;
+            continue;
+           }
+        }
+      at[x].saidaEm=mo[x].t[i];
+     }
+  }
+
+//---------------------------------------------------------------- limites do dia
+datetime HojeServidor()
+  {
+   return((datetime)((long)TimeTradeServer()/86400*86400));
+  }
+
+void Dia(int &entradas,double &lucro)
+  {
+   entradas=0;
+   lucro=0.0;
+   if(HistorySelect(HojeServidor(),TimeTradeServer()+86400))
+     {
+      int n=HistoryDealsTotal();
+      for(int i=0;i<n;i++)
+        {
+         ulong d=HistoryDealGetTicket(i);
+         if(!Meu(HistoryDealGetInteger(d,DEAL_MAGIC)))
+            continue;
+         if(HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
+            entradas++;
+         lucro+=HistoryDealGetDouble(d,DEAL_PROFIT)+HistoryDealGetDouble(d,DEAL_SWAP)+HistoryDealGetDouble(d,DEAL_COMMISSION);
+        }
+     }
+   for(int i=PositionsTotal()-1;i>=0;i--)
+     {
+      ulong t=PositionGetTicket(i);
+      if(t>0 && Meu(PositionGetInteger(POSITION_MAGIC)))
+         lucro+=PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP);
+     }
+  }
+
+// O sinal desta vela já virou operação?
+bool JaUsou(const string s,const datetime vela)
+  {
+   if(!HistorySelect(vela,TimeTradeServer()+86400))
+      return(true);
+   int n=HistoryDealsTotal();
+   for(int i=0;i<n;i++)
+     {
+      ulong d=HistoryDealGetTicket(i);
+      if(HistoryDealGetString(d,DEAL_SYMBOL)==s && Meu(HistoryDealGetInteger(d,DEAL_MAGIC)) && HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
+         return(true);
+     }
+   return(false);
+  }
+
+// Motivo que impede qualquer entrada agora ("" = liberado)
+string Trava()
+  {
+   if(!teste && contato==0)
+      return("ainda sem contato com o app");
+   if(espera)
+      return("outro MetaTrader já está com o robô");
+   if(!cfg.ligado)
+      return("robô desligado no app");
+   if(!teste && (long)TimeLocal()-(long)contato>300)
+      return("sem contato com o app, só cuidando do que está aberto");
+   if(ContaReal() && !cfg.real)
+      return("conta real não liberada no app");
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+      return("MetaTrader sem conexão com a corretora");
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+      return("ligue o botão Algo Trading no MetaTrader");
+   if(!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) || !AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
+      return("a corretora não permite robô nesta conta");
+   int n=0;
+   double l=0.0;
+   Dia(n,l);
+   if(n>=cfg.maxops)
+      return("limite de operações do dia atingido");
+   if(l<=-AccountInfoDouble(ACCOUNT_BALANCE)*cfg.maxperda/100.0)
+      return("limite de perda do dia atingido");
+   return("");
+  }
+
+//---------------------------------------------------------------- entrada
+void Procura(const int x,const string trava)
+  {
+   at[x].acao="AGUARDAR";
+   at[x].motivo="";
+   string s=at[x].s;
+   bool quer=at[x].k=="XAU" ? cfg.ouro : cfg.btc;
+   if(!quer)
+     {
+      at[x].acao="FORA";
+      at[x].motivo="desligado no app";
+      return;
+     }
+   if(s=="")
+     {
+      at[x].motivo="símbolo não encontrado na corretora";
+      return;
+     }
+   int tem=TemPosicao(s);
+   if(tem>0)
+     {
+      at[x].acao="EM OPERACAO";
+      return;
+     }
+   if(!Calcula(x,cfg.tempo))
+     {
+      at[x].motivo="carregando histórico da corretora";
+      return;
+     }
+   int n=mo[x].n-1;
+   int seg=cfg.tempo*60;
+   int d=0;
+   int k=n-1;
+   for(;k>=n-2;k--)
+     {
+      d=Sinal(mo[x],k);
+      if(d!=0)
+         break;
+     }
+   if(d==0)
+     {
+      at[x].motivo="faltam condições";
+      return;
+     }
+   MqlTick q;
+   if(!SymbolInfoTick(s,q) || q.ask<=0.0 || q.bid<=0.0)
+     {
+      at[x].motivo="sem cotação";
+      return;
+     }
+   long agora=(long)TimeTradeServer();
+   datetime vela=mo[x].t[k+1];
+   double base=mo[x].o[k+1];
+   double r=SL_ATR*mo[x].atr[k];
+   double preco=d>0 ? q.ask : q.bid;
+   at[x].lado=d;
+   at[x].cond=7;
+   if(agora-(long)vela>=2*seg || MathAbs(preco-base)/r>ATRASO)
+     {
+      at[x].acao="ATRASADO";
+      at[x].motivo="o preço já se afastou da entrada";
+      return;
+     }
+   at[x].acao="VETO";
+   if(tem<0)
+     {
+      at[x].motivo="já existe outra posição neste símbolo";
+      return;
+     }
+   if(trava!="")
+     {
+      at[x].motivo=trava;
+      return;
+     }
+   if(agora-(long)q.time>60)
+     {
+      at[x].motivo="mercado fechado ou cotação parada";
+      return;
+     }
+   if(q.ask-q.bid>0.15*r)
+     {
+      at[x].motivo="spread alto demais";
+      return;
+     }
+   if(cfg.veto && at[x].p.n>=10 && at[x].p.media<=0.0)
+     {
+      at[x].motivo="regra no prejuízo no histórico recente";
+      return;
+     }
+   if(JaUsou(s,vela))
+     {
+      at[x].acao="AGUARDAR";
+      at[x].motivo="sinal já usado";
+      return;
+     }
+   int casas=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
+   double sl=NormalizeDouble(preco-d*r,casas);
+   double tp=NormalizeDouble(preco+d*2.0*r,casas);
+   if(r<=SymbolInfoInteger(s,SYMBOL_TRADE_STOPS_LEVEL)*SymbolInfoDouble(s,SYMBOL_POINT))
+     {
+      at[x].motivo="stop perto demais para a corretora";
+      return;
+     }
+   ENUM_ORDER_TYPE tipo=d>0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   double perda=0.0;
+   if(!OrderCalcProfit(tipo,s,1.0,preco,sl,perda) || perda>=0.0)
+     {
+      at[x].motivo="não consegui calcular o risco";
+      return;
+     }
+   double lote=ArredondaLote(s,AccountInfoDouble(ACCOUNT_EQUITY)*cfg.risco/100.0/(-perda));
+   double maximo=SymbolInfoDouble(s,SYMBOL_VOLUME_MAX);
+   if(lote>maximo)
+      lote=maximo;
+   if(lote<SymbolInfoDouble(s,SYMBOL_VOLUME_MIN))
+     {
+      at[x].motivo="saldo baixo: o lote mínimo arrisca "+N(-perda*SymbolInfoDouble(s,SYMBOL_VOLUME_MIN)/AccountInfoDouble(ACCOUNT_EQUITY)*100.0,1)+"% da conta";
+      return;
+     }
+   double margem=0.0;
+   if(!OrderCalcMargin(tipo,s,lote,preco,margem) || margem>AccountInfoDouble(ACCOUNT_MARGIN_FREE)*0.9)
+     {
+      at[x].motivo="margem insuficiente";
+      return;
+     }
+   MqlTradeRequest o;
+   ZeroMemory(o);
+   o.action=TRADE_ACTION_DEAL;
+   o.symbol=s;
+   o.volume=lote;
+   o.type=tipo;
+   o.price=preco;
+   o.sl=sl;
+   o.tp=tp;
+   o.deviation=50;
+   o.magic=(ulong)(MAGICO+cfg.tempo);
+   o.comment="DeskBot "+I(cfg.tempo);
+   string f="";
+   confirmar=true;
+   if(Envia(o,f))
+     {
+      at[x].acao="EM OPERACAO";
+      at[x].motivo="";
+      at[x].saidaEm=0;
+      erro="";
+     }
+   else
+     {
+      at[x].motivo=f;
+      erro="entrada: "+f;
+     }
+  }
+
+//---------------------------------------------------------------- conversa com o app
+string TextoEstado(const string trava)
+  {
+   int n=0;
+   double l=0.0;
+   Dia(n,l);
+   string conta=I(AccountInfoInteger(ACCOUNT_LOGIN));
+   int c=StringLen(conta);
+   if(c>4)
+      conta=StringSubstr(conta,c-4);
+   string r="{\"versao\":"+J(VERSAO)+",\"conta\":"+J(conta)+",\"real\":"+B(ContaReal())+",\"corretora\":"+J(AccountInfoString(ACCOUNT_COMPANY));
+   r+=",\"moeda\":"+J(AccountInfoString(ACCOUNT_CURRENCY))+",\"saldo\":"+N(AccountInfoDouble(ACCOUNT_BALANCE),2)+",\"patrimonio\":"+N(AccountInfoDouble(ACCOUNT_EQUITY),2);
+   r+=",\"vps\":"+B(TerminalInfoInteger(TERMINAL_VPS)!=0)+",\"trava\":"+J(trava)+",\"erro\":"+J(erro)+",\"ops\":"+I(n)+",\"dia\":"+N(l,2)+",\"at\":[";
+   for(int x=0;x<2;x++)
+     {
+      if(x>0)
+         r+=",";
+      r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"cond\":"+I(at[x].cond)+",\"lado\":"+I(at[x].lado)+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
+      r+=",\"n\":"+I(at[x].p.n)+",\"media\":"+N(at[x].p.media,3)+"}";
+     }
+   r+="],\"pos\":[";
+   bool primeiro=true;
+   for(int i=0;i<PositionsTotal();i++)
+     {
+      ulong t=PositionGetTicket(i);
+      if(t==0 || !Meu(PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      string s=PositionGetString(POSITION_SYMBOL);
+      int x=s==at[0].s ? 0 : 1;
+      int g=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
+      int d=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? 1 : -1;
+      int tempo=(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO);
+      double e=PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
+      int fr=0;
+      if(mo[x].n>2 && at[x].tempo==tempo)
+         fr=Fraqueza(mo[x],mo[x].n-2,d);
+      if(!primeiro)
+         r+=",";
+      primeiro=false;
+      r+="{\"id\":"+J(I((long)t))+",\"k\":"+J(at[x].k)+",\"s\":"+J(s)+",\"lado\":"+I(d)+",\"tempo\":"+I(tempo)+",\"lote\":"+N(PositionGetDouble(POSITION_VOLUME),2);
+      r+=",\"e\":"+N(e,g)+",\"sl\":"+N(sl,g)+",\"tp\":"+N(tp,g)+",\"tp1\":"+N((e+tp)/2.0,g)+",\"preco\":"+N(PositionGetDouble(POSITION_PRICE_CURRENT),g);
+      r+=",\"lucro\":"+N(PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP),2)+",\"t\":"+I(Utc((datetime)PositionGetInteger(POSITION_TIME)))+",\"zero\":"+B(sl>0.0 && d*(sl-e)>=-2.0*SymbolInfoDouble(s,SYMBOL_POINT))+",\"fraqueza\":"+I(fr)+"}";
+     }
+   r+="]}";
+   return(r);
+  }
+
+string Motivo(const ulong d,const double lucro)
+  {
+   long r=HistoryDealGetInteger(d,DEAL_REASON);
+   string c=HistoryDealGetString(d,DEAL_COMMENT);
+   if(r==DEAL_REASON_TP)
+      return("Saída 2");
+   if(r==DEAL_REASON_SL)
+     {
+      if(lucro>=0.0)
+         return("Saída 1 e zero a zero");
+      return("Stop");
+     }
+   if(StringFind(c,"antes")>=0)
+      return("Antes do alvo, com lucro");
+   if(StringFind(c,"app")>=0)
+      return("Fechada pelo app");
+   if(r==DEAL_REASON_EXPERT)
+      return("Fechada pelo robô");
+   if(r==DEAL_REASON_SO)
+      return("Encerrada por falta de margem");
+   return("Fechada no MetaTrader");
+  }
+
+// Últimas operações encerradas do robô (30 dias)
+string TextoOps()
+  {
+   string r="[";
+   if(!HistorySelect(TimeTradeServer()-30*86400,TimeTradeServer()+86400))
+      return("[]");
+   int n=HistoryDealsTotal();
+   int feitas=0;
+   for(int i=n-1;i>=0 && feitas<20;i--)
+     {
+      ulong a=HistoryDealGetTicket(i);
+      if(!Meu(HistoryDealGetInteger(a,DEAL_MAGIC)) || HistoryDealGetInteger(a,DEAL_ENTRY)!=DEAL_ENTRY_IN)
+         continue;
+      long id=HistoryDealGetInteger(a,DEAL_POSITION_ID);
+      double v=HistoryDealGetDouble(a,DEAL_VOLUME);
+      double fora=0.0;
+      double soma=0.0;
+      double saiu=0.0;
+      ulong z=0;
+      for(int j=i;j<n;j++)
+        {
+         ulong b=HistoryDealGetTicket(j);
+         if(HistoryDealGetInteger(b,DEAL_POSITION_ID)!=id)
+            continue;
+         soma+=HistoryDealGetDouble(b,DEAL_PROFIT)+HistoryDealGetDouble(b,DEAL_SWAP)+HistoryDealGetDouble(b,DEAL_COMMISSION);
+         if(HistoryDealGetInteger(b,DEAL_ENTRY)==DEAL_ENTRY_IN)
+            continue;
+         fora+=HistoryDealGetDouble(b,DEAL_VOLUME);
+         saiu+=HistoryDealGetDouble(b,DEAL_VOLUME)*HistoryDealGetDouble(b,DEAL_PRICE);
+         z=b;
+        }
+      if(z==0 || fora<v-0.0000001)
+         continue;
+      string s=HistoryDealGetString(a,DEAL_SYMBOL);
+      int g=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
+      int d=HistoryDealGetInteger(a,DEAL_TYPE)==DEAL_TYPE_BUY ? 1 : -1;
+      if(feitas>0)
+         r+=",";
+      r+="{\"id\":"+J(I(id))+",\"s\":"+J(s)+",\"lado\":"+I(d)+",\"tempo\":"+I(HistoryDealGetInteger(a,DEAL_MAGIC)-MAGICO)+",\"lote\":"+N(v,2)+",\"e\":"+N(HistoryDealGetDouble(a,DEAL_PRICE),g)+",\"x\":"+N(saiu/fora,g);
+      r+=",\"ab\":"+I(Utc((datetime)HistoryDealGetInteger(a,DEAL_TIME)))+",\"fe\":"+I(Utc((datetime)HistoryDealGetInteger(z,DEAL_TIME)))+",\"lucro\":"+N(soma,2)+",\"motivo\":"+J(Motivo(z,soma))+"}";
+      feitas++;
+     }
+   r+="]";
+   return(r);
+  }
+
+double Num(const string v,const double menor,const double maior,const double padrao)
+  {
+   double x=StringToDouble(v);
+   if(!MathIsValidNumber(x) || x<menor || x>maior)
+      return(padrao);
+   return(x);
+  }
+
+void LeConfig(const string linha)
+  {
+   string p[];
+   int n=StringSplit(linha,';',p);
+   bool saida=cfg.saida;
+   for(int i=0;i<n;i++)
+     {
+      int e=StringFind(p[i],"=");
+      if(e<1)
+         continue;
+      string k=StringSubstr(p[i],0,e);
+      string v=StringSubstr(p[i],e+1);
+      if(k=="ligado")
+         cfg.ligado=v=="1";
+      if(k=="real")
+         cfg.real=v=="1";
+      if(k=="ouro")
+         cfg.ouro=v=="1";
+      if(k=="btc")
+         cfg.btc=v=="1";
+      if(k=="saida")
+         cfg.saida=v=="1";
+      if(k=="veto")
+         cfg.veto=v=="1";
+      if(k=="tempo")
+         cfg.tempo=(int)Num(v,1,1440,15);
+      if(k=="risco")
+         cfg.risco=Num(v,0.05,5.0,0.5);
+      if(k=="maxops")
+         cfg.maxops=(int)Num(v,1,50,5);
+      if(k=="maxperda")
+         cfg.maxperda=Num(v,0.1,20.0,3.0);
+      if(k=="espera")
+         espera=v=="1";
+     }
+   if(saida!=cfg.saida)
+      for(int x=0;x<2;x++)
+         at[x].vela=0;
+  }
+
+void Executa(const string linha)
+  {
+   string p[];
+   if(StringSplit(linha,';',p)<4)
+      return;
+   long id=StringToInteger(p[1]);
+   if(id<=ultimoCmd)
+      return;
+   ultimoCmd=id;
+   string f="";
+   bool ok=true;
+   if(p[2]=="fechar")
+      ok=Fecha((ulong)StringToInteger(p[3]),0.0,"DeskBot pelo app",f);
+   else
+      if(p[2]=="fechar_tudo")
+        {
+         for(int i=PositionsTotal()-1;i>=0;i--)
+           {
+            ulong t=PositionGetTicket(i);
+            if(t>0 && Meu(PositionGetInteger(POSITION_MAGIC)))
+               if(!Fecha(t,0.0,"DeskBot pelo app",f))
+                  ok=false;
+           }
+        }
+      else
+        {
+         ok=false;
+         f="comando desconhecido";
+        }
+   if(feitos!="")
+      feitos+=",";
+   feitos+="{\"id\":"+I(id)+",\"ok\":"+B(ok)+",\"msg\":"+J(f)+"}";
+  }
+
+void Conversa(const string trava)
+  {
+   tentou=TimeLocal();
+   bool comOps=opsEm==0 || (long)TimeLocal()-(long)opsEm>=60 || confirmar;
+   string enviados=feitos;
+   string corpo="{\"p_token\":"+J(token)+",\"p_inst\":"+J(instancia)+",\"p_estado\":"+TextoEstado(trava)+",\"p_feitos\":["+feitos+"],\"p_ops\":";
+   if(comOps)
+      corpo+=TextoOps()+"}";
+   else
+      corpo+="[]}";
+   char dados[];
+   char volta[];
+   string cab="";
+   int n=StringToCharArray(corpo,dados,0,WHOLE_ARRAY,CP_UTF8);
+   if(n>0)
+      ArrayResize(dados,n-1);
+   ResetLastError();
+   int cod=WebRequest("POST",urlBase+"/rest/v1/rpc/desk_sync","Content-Type: application/json\r\napikey: "+chave+"\r\n",5000,dados,volta,cab);
+   if(cod!=200)
+     {
+      falhas++;
+      if(cod==-1 && GetLastError()==4014)
+         erro="libere "+urlBase+" em Ferramentas > Opções > Expert Advisors";
+      else
+         if(cod==401 || cod==403 || cod==400)
+            erro="código de conexão recusado, copie de novo do app";
+         else
+            erro="sem resposta da ponte ("+I(cod)+")";
+      if(falhas<4 || falhas%60==0)
+         Print("Desk Bot: ",erro," ",CharArrayToString(volta,0,WHOLE_ARRAY,CP_UTF8));
+      return;
+     }
+   if(falhas>0)
+      erro="";
+   falhas=0;
+   contato=TimeLocal();
+   if(comOps)
+     {
+      opsEm=TimeLocal();
+      confirmar=false;
+     }
+   if(feitos==enviados)
+      feitos="";
+   string txt=CharArrayToString(volta,0,WHOLE_ARRAY,CP_UTF8);
+   StringReplace(txt,"\"","");
+   string partes[];
+   int k=StringSplit(txt,'|',partes);
+   for(int i=0;i<k;i++)
+     {
+      if(StringFind(partes[i],"cfg;")==0)
+         LeConfig(partes[i]);
+      if(StringFind(partes[i],"cmd;")==0 && !espera)
+         Executa(partes[i]);
+     }
+  }
+
+//---------------------------------------------------------------- ciclo
+void Ciclo(const bool relogio)
+  {
+   if(!espera)
+      for(int x=0;x<2;x++)
+         if(at[x].s!="")
+            Cuida(x);
+   string trava=Trava();
+   for(int x=0;x<2;x++)
+      Procura(x,trava);
+   if(teste || !relogio || urlBase=="")
+      return;
+   int pausa=falhas>5 ? 30 : 4;
+   if(confirmar || feitos!="")
+      pausa=1;
+   if((long)TimeLocal()-(long)tentou>=pausa)
+      Conversa(trava);
+   string t="Desk Bot ";
+   t+=VERSAO;
+   t+="\n";
+   if(erro!="")
+      t+="Atenção: "+erro+"\n";
+   if(trava=="")
+      t+="Ligado, procurando entradas\n";
+   else
+      t+="Sem novas entradas: "+trava+"\n";
+   for(int x=0;x<2;x++)
+      t+=at[x].k+" "+at[x].s+": "+at[x].acao+" "+I(at[x].cond)+" de 7 "+at[x].motivo+"\n";
+   Comment(t);
+  }
+
+int OnInit()
+  {
+   teste=MQLInfoInteger(MQL_TESTER)!=0;
+   cfg.ligado=teste;
+   cfg.real=false;
+   cfg.ouro=true;
+   cfg.btc=teste;
+   cfg.tempo=TesteTempo;
+   cfg.risco=TesteRisco;
+   cfg.maxops=50;
+   cfg.maxperda=20.0;
+   cfg.saida=TesteSaida;
+   cfg.veto=TesteVeto;
+   if(teste)
+      cfg.real=true;
+   string ouro=SimboloOuro;
+   string btc=SimboloBTC;
+   if(teste)
+     {
+      string u=_Symbol;
+      StringToUpper(u);
+      ouro="";
+      btc="";
+      if(StringFind(u,"BTC")>=0)
+         btc=_Symbol;
+      else
+         ouro=_Symbol;
+     }
+   else
+     {
+      if(ouro=="")
+         ouro=AchaSimbolo("XAUUSD","GOLD");
+      if(btc=="")
+         btc=AchaSimbolo("BTCUSD","XBTUSD");
+     }
+   at[0].k="XAU";
+   at[0].s=ouro;
+   at[0].custo=0.00012;
+   at[1].k="BTC";
+   at[1].s=btc;
+   at[1].custo=0.0006;
+   for(int x=0;x<2;x++)
+     {
+      at[x].tempo=0;
+      at[x].vela=0;
+      at[x].saidaEm=0;
+      at[x].cond=0;
+      at[x].lado=0;
+      at[x].p.n=0;
+      at[x].p.ganhos=0;
+      at[x].p.media=0.0;
+      at[x].acao="AGUARDAR";
+      at[x].motivo="";
+      mo[x].n=0;
+      if(at[x].s!="" && !SymbolSelect(at[x].s,true))
+         at[x].s="";
+     }
+   if(!teste)
+     {
+      string p[];
+      string cod=Codigo;
+      StringTrimLeft(cod);
+      StringTrimRight(cod);
+      if(StringSplit(cod,'|',p)!=3 || StringLen(p[0])<10 || StringLen(p[2])<20)
+        {
+         Alert("Desk Bot: cole em Codigo o código de conexão que o app mostra.");
+         return(INIT_PARAMETERS_INCORRECT);
+        }
+      urlBase="https://"+p[0]+".supabase.co";
+      chave=p[1];
+      token=p[2];
+      MathSrand((int)GetTickCount());
+      instancia=I((long)TimeLocal())+"-"+I(MathRand())+"-"+I(MathRand());
+      EventSetTimer(1);
+     }
+   return(INIT_SUCCEEDED);
+  }
+
+void OnDeinit(const int motivo)
+  {
+   EventKillTimer();
+   Comment("");
+  }
+
+void OnTick()
+  {
+   Ciclo(false);
+  }
+
+void OnTimer()
+  {
+   Ciclo(true);
+  }
+//+------------------------------------------------------------------+

@@ -1,0 +1,46 @@
+create table if not exists public.desk_robo(id int primary key default 1 check(id=1), token_hash text not null, cfg jsonb not null default '{}', estado jsonb, visto timestamptz, inst text, inst_visto timestamptz);
+create table if not exists public.desk_ops(id text primary key, d jsonb not null, fechada bigint not null);
+create table if not exists public.desk_cmd(id bigint generated always as identity primary key, cmd text not null check(cmd in('fechar','fechar_tudo')), arg text not null default '' check(arg ~ '^[0-9]*$'), criado timestamptz not null default now(), feito timestamptz, ok boolean, msg text);
+alter table public.desk_robo enable row level security;
+alter table public.desk_ops enable row level security;
+alter table public.desk_cmd enable row level security;
+revoke all on public.desk_robo, public.desk_ops, public.desk_cmd from anon, authenticated;
+create or replace function public.desk_sync(p_token text, p_inst text, p_estado jsonb, p_feitos jsonb, p_ops jsonb) returns text language plpgsql security definer set search_path='' as $f$
+declare r public.desk_robo; esp boolean; s text; c record;
+begin
+  select * into r from public.desk_robo where id=1 for update;
+  if not found or r.token_hash is distinct from encode(sha256(convert_to(coalesce(p_token,''),'UTF8')),'hex') then
+    raise exception 'token recusado' using errcode='42501';
+  end if;
+  esp := r.inst is not null and r.inst<>p_inst and r.inst_visto > now()-case when r.inst='nuvem' then interval '200 seconds' else interval '40 seconds' end;
+  if not esp then
+    update public.desk_robo set estado=p_estado, visto=now(), inst=p_inst, inst_visto=now() where id=1;
+    insert into public.desk_ops(id,d,fechada) select x->>'id', x, (x->>'fe')::bigint from jsonb_array_elements(coalesce(p_ops,'[]')) x on conflict(id) do update set d=excluded.d, fechada=excluded.fechada;
+    update public.desk_cmd k set feito=now(), ok=(x->>'ok')::boolean, msg=left(x->>'msg',200) from jsonb_array_elements(coalesce(p_feitos,'[]')) x where k.id=(x->>'id')::bigint and k.feito is null;
+  end if;
+  s := 'cfg;espera='||case when esp then '1' else '0' end;
+  for c in select key, value from jsonb_each_text(r.cfg) loop s := s||';'||c.key||'='||translate(c.value,'|;="\',''); end loop;
+  if not esp then
+    for c in select id, cmd, arg from public.desk_cmd where feito is null and criado > now()-interval '2 minutes' order by id loop s := s||'|cmd;'||c.id||';'||c.cmd||';'||c.arg; end loop;
+  end if;
+  return s;
+end $f$;
+revoke all on function public.desk_sync(text,text,jsonb,jsonb,jsonb) from public;
+revoke all on function public.desk_sync(text,text,jsonb,jsonb,jsonb) from authenticated;
+grant execute on function public.desk_sync(text,text,jsonb,jsonb,jsonb) to anon;
+notify pgrst, 'reload schema';
+create table if not exists public.desk_acesso(id int primary key default 1 check(id=1), sal text not null, hash text not null, voltas int not null, falhas int not null default 0, desde timestamptz);
+create table if not exists public.desk_sessao(hash text primary key, criado timestamptz not null default now(), visto timestamptz not null default now());
+create table if not exists public.desk_nuvem(id int primary key default 1 check(id=1), conta jsonb, mem jsonb not null default '{}', trava_ate timestamptz, erro text);
+create table if not exists public.desk_velas(k text not null, tempo int not null, bars jsonb not null, primary key(k,tempo));
+insert into public.desk_nuvem(id) values(1) on conflict do nothing;
+alter table public.desk_acesso enable row level security;
+alter table public.desk_sessao enable row level security;
+alter table public.desk_nuvem enable row level security;
+alter table public.desk_velas enable row level security;
+revoke all on public.desk_acesso, public.desk_sessao, public.desk_nuvem, public.desk_velas from anon, authenticated;
+-- trocar a senha derruba quem estava conectado
+create or replace function public.desk_troca_senha() returns trigger language plpgsql set search_path='' as $f$ begin if new.hash is distinct from old.hash then delete from public.desk_sessao; new.falhas:=0; new.desde:=null; end if; return new; end $f$;
+revoke all on function public.desk_troca_senha() from public, anon, authenticated;
+drop trigger if exists desk_troca_senha on public.desk_acesso;
+create trigger desk_troca_senha before update on public.desk_acesso for each row execute function public.desk_troca_senha();
