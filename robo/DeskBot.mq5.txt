@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.50"
+#property version   "1.60"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -13,6 +13,8 @@ input string Codigo      = "";    // Código de conexão (copie do app)
 input string SimboloOuro = "";    // Nome do ouro na corretora (vazio = achar sozinho)
 input string SimboloBTC  = "";    // Nome do BTC na corretora (vazio = achar sozinho)
 input int    TesteTempo  = 15;    // Só no testador: tempo em minutos
+input bool   TesteAlvos  = true;  // Só no testador: lucros pequenos, médios e grandes
+input int    TesteMinimo = 6;     // Só no testador: entrar a partir de quantas condições
 input int    TesteTempos = 0;     // Só no testador: soma dos tempos juntos (0 = só o TesteTempo)
 input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
 input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pelo risco)
@@ -22,10 +24,11 @@ input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira d
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "1.5"
+#define VERSAO  "1.6"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
+#define TAMANHO 2000
 #define TEMPOS  8            // 1, 5, 15, 30 min, 1, 2, 4 horas e 1 dia
 #define MESAS   16           // cada ativo em cada tempo
 #define SL_ATR  2.5
@@ -236,6 +239,13 @@ int Sinal(const Motor &m,const int i)
   }
 
 // Sinais de que o alvo ficou improvável: 1) perdeu a média de 21, 2) MACD virou e piora, 3) força do outro lado
+// oportunidade: a favor da tendência, com pelo menos "minimo" condições
+int Chance(const Motor &m,const int i,const int minimo)
+  {
+   int d=m.e50[i]>m.e200[i] ? 1 : -1;
+   return(Condicoes(m,i,d)>=minimo ? d : 0);
+  }
+
 int Fraqueza(const Motor &m,const int i,const int d)
   {
    int k=0;
@@ -333,6 +343,8 @@ struct Config
    bool     btc;
    int      tempo;
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
+   bool     alvos;    // lucro pequeno, médio ou grande conforme a força da análise
+   int      minimo;   // condições para entrar: 7 = regra, 6 ou 5 = oportunidades
    double   risco;
    int      maxops;
    double   maxperda;
@@ -481,7 +493,27 @@ bool ContaReal()
 
 bool Meu(const long magico)
   {
-   return(magico>MAGICO && magico<=MAGICO+1440);
+   return(magico>MAGICO && magico<=MAGICO+2*TAMANHO+1440);
+  }
+
+// o número do robô na ordem guarda o tempo e o tamanho do lucro: 0 médio, 1 pequeno, 2 grande
+int TempoDe(const long magico)
+  {
+   return((int)((magico-MAGICO)%TAMANHO));
+  }
+
+int TamDe(const long magico)
+  {
+   return((int)((magico-MAGICO)/TAMANHO));
+  }
+
+double Alvo(const int tam)
+  {
+   if(tam==1)
+      return(1.0);
+   if(tam==2)
+      return(4.0);
+   return(2.0);
   }
 
 string AchaSimbolo(const string a,const string b)
@@ -666,7 +698,7 @@ int TemPosicao(const string s)
          continue;
       long m=PositionGetInteger(POSITION_MAGIC);
       if(Meu(m))
-         return((int)(m-MAGICO));
+         return(TempoDe(m));
       if(!hedge)
          r=-1;
      }
@@ -683,10 +715,10 @@ void Cuida(const int x)
       ulong t=PositionGetTicket(k);
       if(t==0 || PositionGetString(POSITION_SYMBOL)!=s || !Meu(PositionGetInteger(POSITION_MAGIC)))
          continue;
-      if(Mesa(x/TEMPOS,(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO))!=x)
+      if(Mesa(x/TEMPOS,TempoDe(PositionGetInteger(POSITION_MAGIC)))!=x)
          continue;
       int d=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? 1 : -1;
-      int tempo=(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO);
+      int tempo=TempoDe(PositionGetInteger(POSITION_MAGIC));
       double e=PositionGetDouble(POSITION_PRICE_OPEN);
       double sl=PositionGetDouble(POSITION_SL);
       double tp=PositionGetDouble(POSITION_TP);
@@ -695,22 +727,31 @@ void Cuida(const int x)
       long id=PositionGetInteger(POSITION_IDENTIFIER);
       datetime abriu=(datetime)PositionGetInteger(POSITION_TIME);
       double preco=SymbolInfoDouble(s,d>0 ? SYMBOL_BID : SYMBOL_ASK);
-      double r=MathAbs(tp-e)/2.0;
+      int tam=TamDe(PositionGetInteger(POSITION_MAGIC));
+      double r=MathAbs(tp-e)/Alvo(tam);
       if(tp<=0.0 || r<=0.0 || preco<=0.0)
          continue;
       double ponto=SymbolInfoDouble(s,SYMBOL_POINT);
       double anda=d*(preco-e);
       bool zero=sl>0.0 && d*(sl-e)>=-2.0*ponto;
       string f="";
-      // saída 1: metade fora e stop na entrada
-      if(anda>=r && !zero)
+      // lucro grande: o stop acompanha o preço a 1,5 R depois de andar 1 R
+      if(tam==2)
+        {
+         double novo=preco-d*1.5*r;
+         if(anda>=r && (sl<=0.0 || d*(novo-sl)>=0.1*r) && !MoveStop(t,s,novo,tp,f))
+            erro="stop do lucro grande: "+f;
+         continue;
+        }
+      // saída 1: metade fora e stop na entrada (no lucro pequeno não há saída 1)
+      if(tam==0 && anda>=r && !zero)
         {
          if(MoveStop(t,s,e,tp,f))
             zero=true;
          else
             erro="stop na entrada: "+f;
         }
-      if(zero && anda>0.0)
+      if(tam==0 && zero && anda>0.0)
         {
          double ini=LoteInicial(id);
          double meia=ArredondaLote(s,ini/2.0);
@@ -785,7 +826,7 @@ bool JaUsou(const string s,const datetime vela,const int tempo)
    for(int i=0;i<n;i++)
      {
       ulong d=HistoryDealGetTicket(i);
-      if(HistoryDealGetString(d,DEAL_SYMBOL)==s && HistoryDealGetInteger(d,DEAL_MAGIC)==MAGICO+tempo && HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
+      if(HistoryDealGetString(d,DEAL_SYMBOL)==s && Meu(HistoryDealGetInteger(d,DEAL_MAGIC)) && TempoDe(HistoryDealGetInteger(d,DEAL_MAGIC))==tempo && HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
          return(true);
      }
    return(false);
@@ -880,21 +921,41 @@ void Procura(const int x,const string trava)
       if(d!=0)
          break;
      }
-   if(d==0)
-     {
-      at[x].motivo="faltam condições";
-      return;
-     }
    // sinal do mesmo lado logo em seguida é a mesma entrada: vale a primeira vela, como na Carteira
-   if(cfg.carteira)
+   bool repetida=false;
+   if(d!=0 && cfg.carteira)
      {
       if(k>n-2 && Sinal(mo[x],k-1)==d)
          k--;
-      if(Sinal(mo[x],k-1)==d || Sinal(mo[x],k-2)==d)
+      repetida=Sinal(mo[x],k-1)==d || Sinal(mo[x],k-2)==d;
+     }
+   int tam=0;
+   if(d!=0 && !repetida)
+     {
+      if(cfg.alvos && mo[x].adx[k]>=30.0)
+         tam=2;
+     }
+   else
+     {
+      // sem entrada completa: tenta uma oportunidade com menos condições
+      int c=0;
+      if(cfg.minimo<7)
+         for(k=n-1;k>=n-2;k--)
+           {
+            c=Chance(mo[x],k,cfg.minimo);
+            if(c!=0)
+               break;
+           }
+      if(c!=0 && k>n-2 && Chance(mo[x],k-1,cfg.minimo)==c)
+         k--;
+      if(c==0 || Chance(mo[x],k-1,cfg.minimo)==c || Chance(mo[x],k-2,cfg.minimo)==c)
         {
-         at[x].motivo="continuação de uma entrada anterior";
+         at[x].motivo=d!=0 || c!=0 ? "continuação de uma entrada anterior" : "faltam condições";
          return;
         }
+      d=c;
+      if(cfg.alvos)
+         tam=1;
      }
    MqlTick q;
    if(!SymbolInfoTick(s,q) || q.ask<=0.0 || q.bid<=0.0)
@@ -908,7 +969,7 @@ void Procura(const int x,const string trava)
    double r=SL_ATR*mo[x].atr[k];
    double preco=d>0 ? q.ask : q.bid;
    at[x].lado=d;
-   at[x].cond=7;
+   at[x].cond=Condicoes(mo[x],k,d);
    if(agora-(long)vela>=2*seg || MathAbs(preco-base)/r>ATRASO)
      {
       at[x].acao="ATRASADO";
@@ -949,7 +1010,7 @@ void Procura(const int x,const string trava)
      }
    int casas=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
    double sl=NormalizeDouble(preco-d*r,casas);
-   double tp=NormalizeDouble(preco+d*2.0*r,casas);
+   double tp=NormalizeDouble(preco+d*Alvo(tam)*r,casas);
    if(r<=SymbolInfoInteger(s,SYMBOL_TRADE_STOPS_LEVEL)*SymbolInfoDouble(s,SYMBOL_POINT))
      {
       at[x].motivo="stop perto demais para a corretora";
@@ -998,7 +1059,7 @@ void Procura(const int x,const string trava)
    o.sl=sl;
    o.tp=tp;
    o.deviation=50;
-   o.magic=(ulong)(MAGICO+at[x].tempo);
+   o.magic=(ulong)(MAGICO+tam*TAMANHO+at[x].tempo);
    o.comment="DeskBot "+I(at[x].tempo);
    string f="";
    confirmar=true;
@@ -1050,7 +1111,7 @@ string TextoEstado(const string trava)
       string s=PositionGetString(POSITION_SYMBOL);
       int g=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
       int d=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? 1 : -1;
-      int tempo=(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO);
+      int tempo=TempoDe(PositionGetInteger(POSITION_MAGIC));
       int x=Mesa(s==at[0].s ? 0 : 1,tempo);
       double e=PositionGetDouble(POSITION_PRICE_OPEN);
       double sl=PositionGetDouble(POSITION_SL);
@@ -1062,23 +1123,23 @@ string TextoEstado(const string trava)
          r+=",";
       primeiro=false;
       r+="{\"id\":"+J(I((long)t))+",\"k\":"+J(at[x].k)+",\"s\":"+J(s)+",\"lado\":"+I(d)+",\"tempo\":"+I(tempo)+",\"lote\":"+N(PositionGetDouble(POSITION_VOLUME),2);
-      r+=",\"e\":"+N(e,g)+",\"sl\":"+N(sl,g)+",\"tp\":"+N(tp,g)+",\"tp1\":"+N((e+tp)/2.0,g)+",\"preco\":"+N(PositionGetDouble(POSITION_PRICE_CURRENT),g);
+      r+=",\"e\":"+N(e,g)+",\"sl\":"+N(sl,g)+",\"tp\":"+N(tp,g)+",\"tp1\":"+N(e+(tp-e)/Alvo(TamDe(PositionGetInteger(POSITION_MAGIC))),g)+",\"tam\":"+I(TamDe(PositionGetInteger(POSITION_MAGIC)))+",\"preco\":"+N(PositionGetDouble(POSITION_PRICE_CURRENT),g);
       r+=",\"lucro\":"+N(PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP),2)+",\"t\":"+I(Utc((datetime)PositionGetInteger(POSITION_TIME)))+",\"zero\":"+B(sl>0.0 && d*(sl-e)>=-2.0*SymbolInfoDouble(s,SYMBOL_POINT))+",\"fraqueza\":"+I(fr)+"}";
      }
    r+="]}";
    return(r);
   }
 
-string Motivo(const ulong d,const double lucro)
+string Motivo(const ulong d,const double lucro,const int tam)
   {
    long r=HistoryDealGetInteger(d,DEAL_REASON);
    string c=HistoryDealGetString(d,DEAL_COMMENT);
    if(r==DEAL_REASON_TP)
-      return("Saída 2");
+      return(tam==1 ? "Lucro pequeno" : tam==2 ? "Lucro grande" : "Saída 2");
    if(r==DEAL_REASON_SL)
      {
       if(lucro>=0.0)
-         return("Saída 1 e zero a zero");
+         return(tam==2 ? "Stop já no lucro" : "Saída 1 e zero a zero");
       return("Stop");
      }
    if(StringFind(c,"antes")>=0)
@@ -1130,8 +1191,8 @@ string TextoOps()
       int d=HistoryDealGetInteger(a,DEAL_TYPE)==DEAL_TYPE_BUY ? 1 : -1;
       if(feitas>0)
          r+=",";
-      r+="{\"id\":"+J(I(id))+",\"s\":"+J(s)+",\"lado\":"+I(d)+",\"tempo\":"+I(HistoryDealGetInteger(a,DEAL_MAGIC)-MAGICO)+",\"lote\":"+N(v,2)+",\"e\":"+N(HistoryDealGetDouble(a,DEAL_PRICE),g)+",\"x\":"+N(saiu/fora,g);
-      r+=",\"ab\":"+I(Utc((datetime)HistoryDealGetInteger(a,DEAL_TIME)))+",\"fe\":"+I(Utc((datetime)HistoryDealGetInteger(z,DEAL_TIME)))+",\"lucro\":"+N(soma,2)+",\"motivo\":"+J(Motivo(z,soma))+"}";
+      r+="{\"id\":"+J(I(id))+",\"s\":"+J(s)+",\"lado\":"+I(d)+",\"tempo\":"+I(TempoDe(HistoryDealGetInteger(a,DEAL_MAGIC)))+",\"tam\":"+I(TamDe(HistoryDealGetInteger(a,DEAL_MAGIC)))+",\"lote\":"+N(v,2)+",\"e\":"+N(HistoryDealGetDouble(a,DEAL_PRICE),g)+",\"x\":"+N(saiu/fora,g);
+      r+=",\"ab\":"+I(Utc((datetime)HistoryDealGetInteger(a,DEAL_TIME)))+",\"fe\":"+I(Utc((datetime)HistoryDealGetInteger(z,DEAL_TIME)))+",\"lucro\":"+N(soma,2)+",\"motivo\":"+J(Motivo(z,soma,TamDe(HistoryDealGetInteger(a,DEAL_MAGIC))))+"}";
       feitas++;
      }
    r+="]";
@@ -1184,6 +1245,10 @@ void LeConfig(const string linha)
          cfg.juntas=(int)Num(v,1,20,3);
       if(k=="tempo")
          cfg.tempo=(int)Num(v,1,1440,15);
+      if(k=="alvos")
+         cfg.alvos=v=="1";
+      if(k=="minimo")
+         cfg.minimo=(int)Num(v,5,7,7);
       if(k=="tempos")
          cfg.tempos=(int)Num(v,0,255,0);
       if(k=="risco")
@@ -1353,6 +1418,8 @@ int OnInit()
    cfg.btc=teste;
    cfg.tempo=TesteTempo;
    cfg.tempos=teste ? TesteTempos : 0;
+   cfg.alvos=teste && TesteAlvos;
+   cfg.minimo=teste ? TesteMinimo : 7;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
    cfg.maxperda=20.0;
