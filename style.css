@@ -107,3 +107,5 @@ table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:ta
 @media(max-width:700px){.rn{grid-template-columns:1fr 1fr}}
 
 #robo h3{font-size:15px;margin:14px 0 4px}#robo a{color:var(--cy)}#robo .lnk{margin:0;font-weight:500}#robo .sec{margin:4px 6px 4px 0}.ps input,#fonT input{display:block;height:44px;width:100%;max-width:420px;margin-top:4px;font:16px Inter,sans-serif;background:#14171b;color:var(--ink);border:1px solid var(--ln);border-radius:9px;padding:0 10px}.ps label{display:block;margin-top:8px;font-size:13px;color:var(--mut)}
+.ra small.ml{display:grid;grid-template-columns:62px 1fr auto;gap:8px;padding:3px 0}.ra small.ml.amb{color:var(--amb)}.ra small.ml.up{color:var(--up)}
+.tp{grid-column:1/-1;font-size:13px;color:var(--mut)}.tp div{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:6px 0}.tp button{min-height:44px;border:1px solid var(--ln);border-radius:8px;background:#14171b;color:var(--mut);font:14px Inter,sans-serif}.tp button[aria-pressed=true]{color:var(--ink);border-color:var(--up);background:color-mix(in srgb,var(--up),transparent 85%)}.tp small{font-size:13px}

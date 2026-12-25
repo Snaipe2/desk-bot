@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.40"
+#property version   "1.50"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -13,6 +13,7 @@ input string Codigo      = "";    // Código de conexão (copie do app)
 input string SimboloOuro = "";    // Nome do ouro na corretora (vazio = achar sozinho)
 input string SimboloBTC  = "";    // Nome do BTC na corretora (vazio = achar sozinho)
 input int    TesteTempo  = 15;    // Só no testador: tempo em minutos
+input int    TesteTempos = 0;     // Só no testador: soma dos tempos juntos (0 = só o TesteTempo)
 input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
 input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pelo risco)
 input bool   TesteSaida  = true;  // Só no testador: fechar antes do alvo
@@ -21,10 +22,12 @@ input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira d
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "1.4"
+#define VERSAO  "1.5"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
+#define TEMPOS  8            // 1, 5, 15, 30 min, 1, 2, 4 horas e 1 dia
+#define MESAS   16           // cada ativo em cada tempo
 #define SL_ATR  2.5
 #define ATRASO  0.3
 
@@ -329,6 +332,7 @@ struct Config
    bool     ouro;
    bool     btc;
    int      tempo;
+   int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
    double   risco;
    int      maxops;
    double   maxperda;
@@ -347,7 +351,8 @@ struct Ativo
    string   k;        // XAU ou BTC
    string   s;        // nome na corretora
    double   custo;
-   int      tempo;    // tempo calculado, em minutos
+   int      tempo;    // tempo desta mesa, em minutos
+   datetime falhou;   // quando faltou histórico, para não pedir a cada tick
    datetime vela;     // abertura da vela atual quando calculou
    datetime saidaEm;  // última vela em que a saída antecipada foi avaliada
    int      cond;
@@ -358,8 +363,8 @@ struct Ativo
   };
 
 Config   cfg;
-Ativo    at[2];
-Motor    mo[2];
+Ativo    at[MESAS];
+Motor    mo[MESAS];
 string   urlBase="",chave="",token="",instancia="";
 string   erro="",feitos="";
 datetime contato=0;         // último contato com o app (hora local)
@@ -403,6 +408,41 @@ string B(const bool x)
    if(x)
       s="true";
    return(s);
+  }
+
+int Minutos(const int i)
+  {
+   if(i==0)
+      return(1);
+   if(i==1)
+      return(5);
+   if(i==2)
+      return(15);
+   if(i==3)
+      return(30);
+   if(i==4)
+      return(60);
+   if(i==5)
+      return(120);
+   if(i==6)
+      return(240);
+   return(1440);
+  }
+
+// ativo 0 = ouro, 1 = BTC
+int Mesa(const int ativo,const int tempo)
+  {
+   for(int i=0;i<TEMPOS;i++)
+      if(Minutos(i)==tempo)
+         return(ativo*TEMPOS+i);
+   return(ativo*TEMPOS+2);
+  }
+
+bool Ativa(const int x)
+  {
+   if(cfg.tempos==0)
+      return(at[x].tempo==cfg.tempo);
+   return((cfg.tempos & (1<<(x%TEMPOS)))!=0);
   }
 
 ENUM_TIMEFRAMES Periodo(const int m)
@@ -564,14 +604,17 @@ bool Calcula(const int x,const int tempo)
       return(false);
    ENUM_TIMEFRAMES tf=Periodo(tempo);
    datetime agora=(datetime)SeriesInfoInteger(s,tf,SERIES_LASTBAR_DATE);
-   if(agora>0 && at[x].tempo==tempo && at[x].vela==agora && mo[x].n>0)
+   if(agora>0 && at[x].vela==agora && mo[x].n>0)
       return(true);
+   if(at[x].falhou>0 && MathAbs((double)((long)TimeLocal()-(long)at[x].falhou))<20.0)
+      return(false);
    MqlRates r[];
    ArraySetAsSeries(r,false);
    int n=CopyRates(s,tf,0,BARRAS,r);
    if(n<AQUECE+100)
      {
       mo[x].n=0;
+      at[x].falhou=TimeLocal();
       return(false);
      }
    mo[x].n=n;
@@ -590,7 +633,7 @@ bool Calcula(const int x,const int tempo)
      }
    Indicadores(mo[x],tempo*60,Desloc());
    Historico(mo[x],at[x].custo,cfg.saida,at[x].p);
-   at[x].tempo=tempo;
+   at[x].falhou=0;
    at[x].vela=r[n-1].time;
    int i=n-2;
    at[x].lado=mo[x].e50[i]>mo[x].e200[i] ? 1 : -1;
@@ -639,6 +682,8 @@ void Cuida(const int x)
      {
       ulong t=PositionGetTicket(k);
       if(t==0 || PositionGetString(POSITION_SYMBOL)!=s || !Meu(PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(Mesa(x/TEMPOS,(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO))!=x)
          continue;
       int d=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? 1 : -1;
       int tempo=(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO);
@@ -732,7 +777,7 @@ void Dia(int &entradas,double &lucro)
   }
 
 // O sinal desta vela já virou operação?
-bool JaUsou(const string s,const datetime vela)
+bool JaUsou(const string s,const datetime vela,const int tempo)
   {
    if(!HistorySelect(vela,TimeTradeServer()+86400))
       return(true);
@@ -740,7 +785,7 @@ bool JaUsou(const string s,const datetime vela)
    for(int i=0;i<n;i++)
      {
       ulong d=HistoryDealGetTicket(i);
-      if(HistoryDealGetString(d,DEAL_SYMBOL)==s && Meu(HistoryDealGetInteger(d,DEAL_MAGIC)) && HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
+      if(HistoryDealGetString(d,DEAL_SYMBOL)==s && HistoryDealGetInteger(d,DEAL_MAGIC)==MAGICO+tempo && HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
          return(true);
      }
    return(false);
@@ -820,13 +865,13 @@ void Procura(const int x,const string trava)
          at[x].motivo="limite de "+I(cfg.juntas)+" entradas abertas";
       return;
      }
-   if(!Calcula(x,cfg.tempo))
+   if(!Calcula(x,at[x].tempo))
      {
       at[x].motivo="carregando histórico da corretora";
       return;
      }
    int n=mo[x].n-1;
-   int seg=cfg.tempo*60;
+   int seg=at[x].tempo*60;
    int d=0;
    int k=n-1;
    for(;k>=n-2;k--)
@@ -896,7 +941,7 @@ void Procura(const int x,const string trava)
       at[x].motivo="regra no prejuízo no histórico recente";
       return;
      }
-   if(JaUsou(s,vela))
+   if(JaUsou(s,vela,at[x].tempo))
      {
       at[x].acao="AGUARDAR";
       at[x].motivo="sinal já usado";
@@ -953,8 +998,8 @@ void Procura(const int x,const string trava)
    o.sl=sl;
    o.tp=tp;
    o.deviation=50;
-   o.magic=(ulong)(MAGICO+cfg.tempo);
-   o.comment="DeskBot "+I(cfg.tempo);
+   o.magic=(ulong)(MAGICO+at[x].tempo);
+   o.comment="DeskBot "+I(at[x].tempo);
    string f="";
    confirmar=true;
    if(Envia(o,f))
@@ -984,10 +1029,14 @@ string TextoEstado(const string trava)
    string r="{\"versao\":"+J(VERSAO)+",\"conta\":"+J(conta)+",\"real\":"+B(ContaReal())+",\"corretora\":"+J(AccountInfoString(ACCOUNT_COMPANY));
    r+=",\"moeda\":"+J(AccountInfoString(ACCOUNT_CURRENCY))+",\"saldo\":"+N(AccountInfoDouble(ACCOUNT_BALANCE),2)+",\"patrimonio\":"+N(AccountInfoDouble(ACCOUNT_EQUITY),2);
    r+=",\"vps\":"+B(TerminalInfoInteger(TERMINAL_VPS)!=0)+",\"trava\":"+J(trava)+",\"erro\":"+J(erro)+",\"ops\":"+I(n)+",\"dia\":"+N(l,2)+",\"at\":[";
-   for(int x=0;x<2;x++)
+   bool virgula=false;
+   for(int x=0;x<MESAS;x++)
      {
-      if(x>0)
+      if(!Ativa(x))
+         continue;
+      if(virgula)
          r+=",";
+      virgula=true;
       r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"cond\":"+I(at[x].cond)+",\"lado\":"+I(at[x].lado)+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
       r+=",\"n\":"+I(at[x].p.n)+",\"media\":"+N(at[x].p.media,3)+",\"rm\":"+N(RiscoMinimo(x),3)+",\"vm\":"+N(at[x].s=="" ? 0.0 : SymbolInfoDouble(at[x].s,SYMBOL_VOLUME_MIN),3)+"}";
      }
@@ -999,15 +1048,15 @@ string TextoEstado(const string trava)
       if(t==0 || !Meu(PositionGetInteger(POSITION_MAGIC)))
          continue;
       string s=PositionGetString(POSITION_SYMBOL);
-      int x=s==at[0].s ? 0 : 1;
       int g=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
       int d=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? 1 : -1;
       int tempo=(int)(PositionGetInteger(POSITION_MAGIC)-MAGICO);
+      int x=Mesa(s==at[0].s ? 0 : 1,tempo);
       double e=PositionGetDouble(POSITION_PRICE_OPEN);
       double sl=PositionGetDouble(POSITION_SL);
       double tp=PositionGetDouble(POSITION_TP);
       int fr=0;
-      if(mo[x].n>2 && at[x].tempo==tempo)
+      if(mo[x].n>2)
          fr=Fraqueza(mo[x],mo[x].n-2,d);
       if(!primeiro)
          r+=",";
@@ -1135,6 +1184,8 @@ void LeConfig(const string linha)
          cfg.juntas=(int)Num(v,1,20,3);
       if(k=="tempo")
          cfg.tempo=(int)Num(v,1,1440,15);
+      if(k=="tempos")
+         cfg.tempos=(int)Num(v,0,255,0);
       if(k=="risco")
          cfg.risco=Num(v,0.05,5.0,0.5);
       if(k=="maxops")
@@ -1145,7 +1196,7 @@ void LeConfig(const string linha)
          espera=v=="1";
      }
    if(saida!=cfg.saida)
-      for(int x=0;x<2;x++)
+      for(int x=0;x<MESAS;x++)
          at[x].vela=0;
   }
 
@@ -1260,12 +1311,13 @@ void Conversa(const string trava)
 void Ciclo(const bool relogio)
   {
    if(!espera)
-      for(int x=0;x<2;x++)
+      for(int x=0;x<MESAS;x++)
          if(at[x].s!="")
             Cuida(x);
    string trava=Trava();
-   for(int x=0;x<2;x++)
-      Procura(x,trava);
+   for(int x=0;x<MESAS;x++)
+      if(Ativa(x))
+         Procura(x,trava);
    if(teste || !relogio || urlBase=="")
       return;
    int pausa=5;
@@ -1286,8 +1338,9 @@ void Ciclo(const bool relogio)
       t+="Ligado, procurando entradas\n";
    else
       t+="Sem novas entradas: "+trava+"\n";
-   for(int x=0;x<2;x++)
-      t+=at[x].k+" "+at[x].s+": "+at[x].acao+" "+I(at[x].cond)+" de 7 "+at[x].motivo+"\n";
+   for(int x=0;x<MESAS;x++)
+      if(Ativa(x) && at[x].acao!="FORA")
+         t+=at[x].k+" "+I(at[x].tempo)+" min: "+at[x].acao+" "+I(at[x].cond)+" de 7 "+at[x].motivo+"\n";
    Comment(t);
   }
 
@@ -1299,6 +1352,7 @@ int OnInit()
    cfg.ouro=true;
    cfg.btc=teste;
    cfg.tempo=TesteTempo;
+   cfg.tempos=teste ? TesteTempos : 0;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
    cfg.maxperda=20.0;
@@ -1332,15 +1386,13 @@ int OnInit()
       if(btc=="")
          btc=AchaSimbolo("BTCUSD","XBTUSD");
      }
-   at[0].k="XAU";
-   at[0].s=ouro;
-   at[0].custo=0.00012;
-   at[1].k="BTC";
-   at[1].s=btc;
-   at[1].custo=0.0006;
-   for(int x=0;x<2;x++)
+   for(int x=0;x<MESAS;x++)
      {
-      at[x].tempo=0;
+      at[x].k=x<TEMPOS ? "XAU" : "BTC";
+      at[x].s=x<TEMPOS ? ouro : btc;
+      at[x].custo=x<TEMPOS ? 0.00012 : 0.0006;
+      at[x].tempo=Minutos(x%TEMPOS);
+      at[x].falhou=0;
       at[x].vela=0;
       at[x].saidaEm=0;
       at[x].cond=0;
