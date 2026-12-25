@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.80"
+#property version   "1.90"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -15,6 +15,7 @@ input string SimboloBTC  = "";    // Nome do BTC na corretora (vazio = achar soz
 input int    TesteTempo  = 15;    // Só no testador: tempo em minutos
 input bool   TesteAlvos  = true;  // Só no testador: lucros pequenos, médios e grandes
 input bool   TesteProtege= true;  // Só no testador: não deixar lucro virar perda
+input bool   TesteInicio = true;  // Só no testador: entrar só no começo da força
 input int    TesteMinimo = 6;     // Só no testador: entrar a partir de quantas condições
 input int    TesteTempos = 0;     // Só no testador: soma dos tempos juntos (0 = só o TesteTempo)
 input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
@@ -25,7 +26,7 @@ input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira d
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "1.8"
+#define VERSAO  "1.9"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -240,13 +241,6 @@ int Sinal(const Motor &m,const int i)
   }
 
 // Sinais de que o alvo ficou improvável: 1) perdeu a média de 21, 2) MACD virou e piora, 3) força do outro lado
-// oportunidade: a favor da tendência, com pelo menos "minimo" condições
-int Chance(const Motor &m,const int i,const int minimo)
-  {
-   int d=m.e50[i]>m.e200[i] ? 1 : -1;
-   return(Condicoes(m,i,d)>=minimo ? d : 0);
-  }
-
 int Fraqueza(const Motor &m,const int i,const int d)
   {
    int k=0;
@@ -346,6 +340,7 @@ struct Config
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
    bool     alvos;    // lucro pequeno, médio ou grande conforme a força da análise
    bool     protege;  // no lucro: stop vai para o lucro e a fraqueza fecha mais cedo
+   bool     inicio;   // só entra com a força subindo e sem sinal de fraqueza
    int      minimo;   // condições para entrar: 7 = regra, 6 ou 5 = oportunidades
    double   risco;
    int      maxops;
@@ -908,6 +903,31 @@ double RiscoMinimo(const int x)
    return(-perda/conta*100.0);
   }
 
+// começo da força: ADX subindo e nenhum dos 3 sinais de fraqueza contra o lado da entrada
+bool Comeco(const Motor &m,const int i,const int d)
+  {
+   if(!cfg.inicio)
+      return(true);
+   return(m.adx[i]>m.adx[i-1] && Fraqueza(m,i,d)==0);
+  }
+
+int SinalForte(const Motor &m,const int i)
+  {
+   int d=Sinal(m,i);
+   return(d!=0 && Comeco(m,i,d) ? d : 0);
+  }
+
+// oportunidade com pelo menos "minimo" condições, na compra ou na venda
+int Chance(const Motor &m,const int i,const int minimo)
+  {
+   int d=m.e50[i]>m.e200[i] ? 1 : -1;
+   if(Condicoes(m,i,d)>=minimo && Comeco(m,i,d))
+      return(d);
+   if(cfg.inicio && Condicoes(m,i,-d)>=minimo && Comeco(m,i,-d))
+      return(-d);
+   return(0);
+  }
+
 void Procura(const int x,const string trava)
   {
    at[x].acao="AGUARDAR";
@@ -946,7 +966,7 @@ void Procura(const int x,const string trava)
    int k=n-1;
    for(;k>=n-2;k--)
      {
-      d=Sinal(mo[x],k);
+      d=SinalForte(mo[x],k);
       if(d!=0)
          break;
      }
@@ -954,9 +974,9 @@ void Procura(const int x,const string trava)
    bool repetida=false;
    if(d!=0 && cfg.carteira)
      {
-      if(k>n-2 && Sinal(mo[x],k-1)==d)
+      if(k>n-2 && SinalForte(mo[x],k-1)==d)
          k--;
-      repetida=Sinal(mo[x],k-1)==d || Sinal(mo[x],k-2)==d;
+      repetida=SinalForte(mo[x],k-1)==d || SinalForte(mo[x],k-2)==d;
      }
    int tam=0;
    if(d!=0 && !repetida)
@@ -979,12 +999,22 @@ void Procura(const int x,const string trava)
          k--;
       if(c==0 || Chance(mo[x],k-1,cfg.minimo)==c || Chance(mo[x],k-2,cfg.minimo)==c)
         {
-         at[x].motivo=d!=0 || c!=0 ? "continuação de uma entrada anterior" : "faltam condições";
+         at[x].motivo="faltam condições";
+         if(d!=0 || c!=0)
+            at[x].motivo="continuação de uma entrada anterior";
+         else
+            if(cfg.inicio && at[x].cond>=cfg.minimo)
+               at[x].motivo="esperando a força começar";
          return;
         }
       d=c;
       if(cfg.alvos)
          tam=1;
+     }
+   if(cfg.inicio && Fraqueza(mo[x],n-1,d)>0)
+     {
+      at[x].motivo="a força já está acabando";
+      return;
      }
    MqlTick q;
    if(!SymbolInfoTick(s,q) || q.ask<=0.0 || q.bid<=0.0)
@@ -1278,6 +1308,8 @@ void LeConfig(const string linha)
          cfg.alvos=v=="1";
       if(k=="protege")
          cfg.protege=v=="1";
+      if(k=="inicio")
+         cfg.inicio=v=="1";
       if(k=="minimo")
          cfg.minimo=(int)Num(v,5,7,7);
       if(k=="tempos")
@@ -1451,6 +1483,7 @@ int OnInit()
    cfg.tempos=teste ? TesteTempos : 0;
    cfg.alvos=teste && TesteAlvos;
    cfg.protege=teste && TesteProtege;
+   cfg.inicio=teste && TesteInicio;
    cfg.minimo=teste ? TesteMinimo : 7;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
