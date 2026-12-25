@@ -73,16 +73,42 @@ async function ler(){return(await sql`select json_build_object('robo',(select js
   'ops',(select coalesce(json_agg(d),'[]') from (select d from public.desk_ops order by fechada desc limit 20) z),
   'cmds',(select coalesce(json_agg(json_build_object('ok',ok,'msg',msg,'feito',feito is not null,'idade',extract(epoch from now()-criado))),'[]') from (select * from public.desk_cmd order by id desc limit 5) y),
   'nuvem',(select json_build_object('conta',conta,'erro',erro) from public.desk_nuvem where id=1)) r`)[0].r}
+// pedidos ao cadastro do MetaApi: devolve o status para tratar a espera (202) e as recusas explicadas
+async function cad(token:string,metodo:string,cam:string,corpo?:unknown,tid?:string){let r:Response;
+  try{r=await fetch((TESTE||PROV)+'/users/current/accounts'+cam,{method:metodo,headers:{'auth-token':token,accept:'application/json',...(tid?{'transaction-id':tid}:{}),...(corpo?{'content-type':'application/json'}:{})},body:corpo?JSON.stringify(corpo):undefined,signal:AbortSignal.timeout(60000)})}
+  catch{throw new Erro('MetaApi sem resposta, tente de novo em instantes',502)}
+  const t=await r.text();let j:any=null;try{j=t?JSON.parse(t):null}catch{/* vazio */}
+  if(r.status===401)throw new Erro('token do MetaApi recusado');if(r.status===403)throw new Erro('O token ou o plano do MetaApi não permite isso. Confira a permissão do token e o saldo ou teste grátis no painel deles.');
+  if(r.status===429)throw new Erro('limite de consultas do MetaApi, volta em instantes',429);return{st:r.status,j}}
+const pausa=(j:any)=>Math.min(90,Math.max(10,+(/in (\d+) seconds/.exec(j?.message||'')?.[1]||30)));
+// página do próprio MetaApi onde o usuário digita login e senha da corretora; aqui eles nunca passam
+async function pagina(token:string,id:string){const{st,j}=await cad(token,'PUT','/'+encodeURIComponent(id)+'/configuration-link?ttlInDays=1');const l=String(j?.configurationLink||'');
+  if(st>=300||!l.startsWith('https://app.metaapi.cloud/'))throw new Erro('O MetaApi não gerou a página de login: '+String(j?.message||st).slice(0,120),502);return{link:l,id}}
+const rascunho=(c:any)=>c.state==='DRAFT'||!c.login;
+async function cria(token:unknown,servidor:unknown,tid:unknown){
+  if(typeof token!=='string'||token.length<20||token.length>8000||/\s/.test(token))throw new Erro('Token do MetaApi inválido');
+  if(typeof servidor!=='string'||!/^[\w .&()-]{3,64}$/.test(servidor.trim()))throw new Erro('Digite o servidor igual aparece no MetaTrader');
+  if(typeof tid!=='string'||!/^[0-9a-f]{32}$/.test(tid))throw new Erro('Pedido inválido');const s=servidor.trim();
+  // não cria outra se já existe uma esperando login neste servidor
+  const l=await cad(token,'GET',''),v=Array.isArray(l.j)?l.j:l.j?.items||[],ja=v.find((x:any)=>+x.version!==4&&rascunho(x)&&x.server===s);if(ja)return pagina(token,ja._id);
+  const cor=(await sql`select estado->>'corretora' c from public.desk_robo where id=1`)[0]?.c;
+  const{st,j}=await cad(token,'POST','',{name:'Desk Bot',server:s,platform:'mt5',magic:26130000,...(cor?{keywords:[cor]}:{})},tid);
+  if(st===202)return{espere:pausa(j)};if(st===201||st===200)return pagina(token,j.id);
+  const d=j?.details,cod=typeof d==='string'?d:d?.code;
+  if(cod==='E_SRV_NOT_FOUND')return{servidores:[...new Set(Object.values(d?.serversByBrokers||{}).flat().map(String))].slice(0,12)};
+  throw new Erro('MetaApi: '+String(j?.message||st).slice(0,160),502)}
 // escolhe a conta do MetaApi: a única, a indicada, ou devolve a lista para o usuário escolher
 async function conecta(token:unknown,id:unknown){
   if(typeof token!=='string'||token.length<20||token.length>8000||/\s/.test(token))throw new Erro('Token do MetaApi inválido');
   if(id!==undefined&&id!==''&&!(typeof id==='string'&&/^[\w-]{8,64}$/.test(id)))throw new Erro('ID da conta inválido');
   const P=TESTE||PROV;let c:any;
   if(id)c=await ma(token,`${P}/users/current/accounts/${id}`);else{let l=await ma(token,P+'/users/current/accounts');l=Array.isArray(l)?l:l?.items||[];l=l.filter((x:any)=>+x.version!==4);
-    if(!l.length)throw new Erro('Nenhuma conta MT5 neste MetaApi. Adicione a sua no painel deles e tente de novo.');
+    if(!l.length)return{criar:true};
     if(l.length>1)return{escolha:l.slice(0,20).map((x:any)=>({id:x._id,nome:String(x.name||'').slice(0,60),servidor:String(x.server||'').slice(0,60),final:String(x.login||'').slice(-4)}))};c=l[0]}
   if(+c.version===4)throw new Erro('Essa conta é MT4. O robô usa MT5.');
-  if(c.state&&c.state!=='DEPLOYED')throw new Erro('A conta está desligada no MetaApi. Ligue (Deploy) no painel deles e tente de novo.');
+  const cid=String(c._id||id);if(rascunho(c))return pagina(token,cid);
+  if(['UNDEPLOYED','DEPLOY_FAILED','CREATED'].includes(c.state)){const{st,j}=await cad(token,'POST','/'+encodeURIComponent(cid)+'/deploy');if(st>=300)throw new Erro('O MetaApi não ligou a conta: '+String(j?.message||st).slice(0,140),502);return{espere:20,id:cid}}
+  if(c.state&&c.state!=='DEPLOYED')return{espere:15,id:cid};
   const conta={id:c._id||id,regiao:c.region||'new-york',nome:String(c.name||'').slice(0,60),servidor:String(c.server||'').slice(0,60),final:String(c.login||'').slice(-4)};
   await garante();await guarda('desk_metaapi',token);
   await sql.begin(async(q:any)=>{await q`update public.desk_nuvem set conta=${q.json(conta)},mem='{}',erro=null,trava_ate=null where id=1`;await q`delete from public.desk_velas`;
@@ -106,6 +132,7 @@ Deno.serve(async(req:Request)=>{
       case'gravar':{const c=limpaCfg(b.cfg);if(!Object.keys(c).length)throw new Erro('Ajuste inválido');await garante();await sql`update public.desk_robo set cfg=cfg||${sql.json(c as any)} where id=1`;return resp(await ler())}
       case'comando':{if(!['fechar','fechar_tudo'].includes(b.cmd)||!/^\d{0,20}$/.test(b.arg??''))throw new Erro('Comando inválido');await cumpre(b.cmd,b.arg||'');return resp({ok:true})}
       case'codigo':{if(!/^[0-9a-f]{64}$/.test(b.hash||''))throw new Erro('Código inválido');await garante();await sql`update public.desk_robo set token_hash=${b.hash} where id=1`;return resp({ok:true})}
+      case'metaapi_criar':return resp(await cria(b.token,b.servidor,b.tid));
       case'metaapi':return resp(await conecta(b.token,b.id));
       case'desconectar':{const e=(await ler()).robo?.estado;if(e?.nuvem&&e.pos?.length&&!b.mesmo)throw new Erro('Há operação aberta. Feche antes de desconectar.',409);
         await sql`update public.desk_nuvem set conta=null,mem='{}',erro=null where id=1`;await sql`delete from vault.secrets where name='desk_metaapi'`;await sql`delete from public.desk_velas`;await sql`update public.desk_robo set cfg=cfg||'{"ligado":0}'::jsonb,estado=null,visto=null,inst=null,inst_visto=null where id=1 and inst='nuvem'`;return resp({ok:true})}
