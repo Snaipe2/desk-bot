@@ -31,14 +31,9 @@ grant execute on function public.desk_sync(text,text,jsonb,jsonb,jsonb) to anon;
 notify pgrst, 'reload schema';
 create table if not exists public.desk_acesso(id int primary key default 1 check(id=1), sal text not null, hash text not null, voltas int not null, falhas int not null default 0, desde timestamptz);
 create table if not exists public.desk_sessao(hash text primary key, criado timestamptz not null default now(), visto timestamptz not null default now());
-create table if not exists public.desk_nuvem(id int primary key default 1 check(id=1), conta jsonb, mem jsonb not null default '{}', trava_ate timestamptz, erro text);
-create table if not exists public.desk_velas(k text not null, tempo int not null, bars jsonb not null, primary key(k,tempo));
-insert into public.desk_nuvem(id) values(1) on conflict do nothing;
 alter table public.desk_acesso enable row level security;
 alter table public.desk_sessao enable row level security;
-alter table public.desk_nuvem enable row level security;
-alter table public.desk_velas enable row level security;
-revoke all on public.desk_acesso, public.desk_sessao, public.desk_nuvem, public.desk_velas from anon, authenticated;
+revoke all on public.desk_acesso, public.desk_sessao from anon, authenticated;
 -- trocar a senha derruba quem estava conectado
 create or replace function public.desk_troca_senha() returns trigger language plpgsql set search_path='' as $f$ begin if new.hash is distinct from old.hash then delete from public.desk_sessao; new.falhas:=0; new.desde:=null; end if; return new; end $f$;
 revoke all on function public.desk_troca_senha() from public, anon, authenticated;
