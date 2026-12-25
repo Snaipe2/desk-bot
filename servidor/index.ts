@@ -1,7 +1,7 @@
 // Desk Bot na internet: login do site e controle do robô instalado no MetaTrader 5.
 import postgres from 'npm:postgres@3.4.5';
 // ajustes do robô e os limites de cada um
-const PADRAO:Record<string,number>={ligado:0,real:0,ouro:1,btc:0,tempo:15,risco:.5,maxops:5,maxperda:3,saida:1,veto:1,carteira:1,juntas:3,todas:1},LIM:Record<string,number[]>={risco:[.05,5],maxops:[1,50],maxperda:[.1,20],tempo:[1,1440],juntas:[1,20]};
+const PADRAO:Record<string,number>={ligado:0,real:0,ouro:1,btc:0,tempo:15,risco:.5,maxops:5,maxperda:3,saida:1,veto:1,carteira:1,juntas:3,todas:1,autolote:0,loteouro:.01,lotebtc:.01},LIM:Record<string,number[]>={risco:[.05,5],maxops:[1,50],maxperda:[.1,20],tempo:[1,1440],juntas:[1,20],loteouro:[.01,1],lotebtc:[.01,1]};
 function limpaCfg(o:any){const r:Record<string,number>={};for(const k in o||{}){const v=+o[k];if(!(k in PADRAO)||!isFinite(v))continue;const l=LIM[k]||[0,1];r[k]=Math.min(l[1],Math.max(l[0],v))}
   if('tempo'in r&&!TF[r.tempo])delete r.tempo;if('maxops'in r)r.maxops=Math.round(r.maxops);for(const k of['ligado','real','ouro','btc','saida','veto'])if(k in r)r[k]=r[k]>=.5?1:0;return r}
 const env=(k:string)=>Deno.env.get(k);

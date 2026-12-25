@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.30"
+#property version   "1.40"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -14,13 +14,14 @@ input string SimboloOuro = "";    // Nome do ouro na corretora (vazio = achar so
 input string SimboloBTC  = "";    // Nome do BTC na corretora (vazio = achar sozinho)
 input int    TesteTempo  = 15;    // Só no testador: tempo em minutos
 input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
+input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pelo risco)
 input bool   TesteSaida  = true;  // Só no testador: fechar antes do alvo
 input bool   TesteVeto   = true;  // Só no testador: parar com a regra no prejuízo
 input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira da regra
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "1.3"
+#define VERSAO  "1.4"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -334,6 +335,9 @@ struct Config
    bool     saida;
    bool     veto;
    bool     carteira; // entra em todo sinal novo, como a Carteira da regra
+   bool     autolote; // lote calculado pelo risco; desligado = lote escolhido no app
+   double   loteouro;
+   double   lotebtc;
    bool     todas;    // sem limites: se o risco não der, usa o lote mínimo
    int      juntas;   // máximo de entradas abertas ao mesmo tempo em cada ativo
   };
@@ -918,6 +922,14 @@ void Procura(const int x,const string trava)
    if(lote>maximo)
       lote=maximo;
    double minimo=SymbolInfoDouble(s,SYMBOL_VOLUME_MIN);
+   if(!cfg.autolote)
+     {
+      lote=ArredondaLote(s,at[x].k=="XAU" ? cfg.loteouro : cfg.lotebtc);
+      if(lote>maximo)
+         lote=maximo;
+      if(lote<minimo)
+         lote=minimo;
+     }
    if(lote<minimo && cfg.carteira && cfg.todas)
       lote=minimo;
    if(lote<minimo)
@@ -977,7 +989,7 @@ string TextoEstado(const string trava)
       if(x>0)
          r+=",";
       r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"cond\":"+I(at[x].cond)+",\"lado\":"+I(at[x].lado)+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
-      r+=",\"n\":"+I(at[x].p.n)+",\"media\":"+N(at[x].p.media,3)+",\"rm\":"+N(RiscoMinimo(x),1)+"}";
+      r+=",\"n\":"+I(at[x].p.n)+",\"media\":"+N(at[x].p.media,3)+",\"rm\":"+N(RiscoMinimo(x),3)+",\"vm\":"+N(at[x].s=="" ? 0.0 : SymbolInfoDouble(at[x].s,SYMBOL_VOLUME_MIN),3)+"}";
      }
    r+="],\"pos\":[";
    bool primeiro=true;
@@ -1111,6 +1123,12 @@ void LeConfig(const string linha)
          cfg.veto=v=="1";
       if(k=="carteira")
          cfg.carteira=v=="1";
+      if(k=="autolote")
+         cfg.autolote=v=="1";
+      if(k=="loteouro")
+         cfg.loteouro=Num(v,0.01,1.0,0.01);
+      if(k=="lotebtc")
+         cfg.lotebtc=Num(v,0.01,1.0,0.01);
       if(k=="todas")
          cfg.todas=v=="1";
       if(k=="juntas")
@@ -1289,6 +1307,9 @@ int OnInit()
    cfg.carteira=teste && TesteIgual;
    cfg.todas=teste && TesteTodas;
    cfg.juntas=TesteJuntas;
+   cfg.autolote=teste && TesteLote<=0.0;
+   cfg.loteouro=teste && TesteLote>0.0 ? TesteLote : 0.01;
+   cfg.lotebtc=cfg.loteouro;
    if(teste)
       cfg.real=true;
    string ouro=SimboloOuro;
