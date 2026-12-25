@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.00"
+#property version   "1.10"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -17,7 +17,7 @@ input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
 input bool   TesteSaida  = true;  // Só no testador: fechar antes do alvo
 input bool   TesteVeto   = true;  // Só no testador: parar com a regra no prejuízo
 
-#define VERSAO  "1.0"
+#define VERSAO  "1.1"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -356,6 +356,9 @@ datetime contato=0;         // último contato com o app (hora local)
 datetime tentou=0;
 datetime opsEm=0;
 int      falhas=0;
+string   rede="";            // problema de conexão com o app
+datetime caiu=0;            // início da queda de conexão
+bool     avisou=false;      // a queda atual já foi escrita no diário
 long     ultimoCmd=0;
 bool     espera=false,teste=false;
 bool     confirmar=false;
@@ -1118,20 +1121,37 @@ void Conversa(const string trava)
    int cod=WebRequest("POST",urlBase+"/rest/v1/rpc/desk_sync","Content-Type: application/json\r\napikey: "+chave+"\r\n",5000,dados,volta,cab);
    if(cod!=200)
      {
+      int motivo=GetLastError();
       falhas++;
-      if(cod==-1 && GetLastError()==4014)
-         erro="libere "+urlBase+" em Ferramentas > Opções > Expert Advisors";
+      if(caiu==0)
+         caiu=TimeLocal();
+      bool ajuste=true;   // só o usuário resolve: avisa na hora
+      if(cod==-1 && motivo==4014)
+         rede="libere "+urlBase+" em Ferramentas > Opções > Expert Advisors";
       else
          if(cod==401 || cod==403 || cod==400)
-            erro="código de conexão recusado, copie de novo do app";
+            rede="código de conexão recusado, copie de novo do app";
          else
-            erro="sem resposta da ponte ("+I(cod)+")";
-      if(falhas<4 || falhas%60==0)
-         Print("Desk Bot: ",erro," ",CharArrayToString(volta,0,WHOLE_ARRAY,CP_UTF8));
+           {
+            ajuste=false;
+            rede="internet oscilou, reconectando";
+           }
+      // queda curta se resolve sozinha: só vai para o diário se passar de 2 minutos
+      if(!avisou && (ajuste || (long)TimeLocal()-(long)caiu>=120))
+        {
+         avisou=true;
+         if(ajuste)
+            Print("Desk Bot: ",rede);
+         else
+            Print("Desk Bot: sem internet até o app há mais de 2 minutos, continuo tentando (código ",cod,", erro ",motivo,")");
+        }
       return;
      }
-   if(falhas>0)
-      erro="";
+   if(avisou)
+      Print("Desk Bot: conexão com o app voltou");
+   avisou=false;
+   caiu=0;
+   rede="";
    falhas=0;
    contato=TimeLocal();
    if(comOps)
@@ -1166,9 +1186,11 @@ void Ciclo(const bool relogio)
       Procura(x,trava);
    if(teste || !relogio || urlBase=="")
       return;
-   int pausa=falhas>5 ? 30 : 4;
+   int pausa=5;
    if(confirmar || feitos!="")
       pausa=1;
+   if(falhas>0)            // tenta logo e vai espaçando: 2, 4, 8 e até 15 segundos
+      pausa=falhas>3 ? 15 : (1<<falhas);
    if((long)TimeLocal()-(long)tentou>=pausa)
       Conversa(trava);
    string t="Desk Bot ";
@@ -1176,6 +1198,8 @@ void Ciclo(const bool relogio)
    t+="\n";
    if(erro!="")
       t+="Atenção: "+erro+"\n";
+   if(rede!="")
+      t+="Conexão: "+rede+"\n";
    if(trava=="")
       t+="Ligado, procurando entradas\n";
    else
