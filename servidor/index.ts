@@ -78,7 +78,10 @@ async function cad(token:string,metodo:string,cam:string,corpo?:unknown,tid?:str
   try{r=await fetch((TESTE||PROV)+'/users/current/accounts'+cam,{method:metodo,headers:{'auth-token':token,accept:'application/json',...(tid?{'transaction-id':tid}:{}),...(corpo?{'content-type':'application/json'}:{})},body:corpo?JSON.stringify(corpo):undefined,signal:AbortSignal.timeout(60000)})}
   catch{throw new Erro('MetaApi sem resposta, tente de novo em instantes',502)}
   const t=await r.text();let j:any=null;try{j=t?JSON.parse(t):null}catch{/* vazio */}
-  if(r.status===401)throw new Erro('token do MetaApi recusado');if(r.status===403)throw new Erro('O token ou o plano do MetaApi não permite isso. Confira a permissão do token e o saldo ou teste grátis no painel deles.');
+  if(r.status===401)throw new Erro('token do MetaApi recusado');if(r.status===403){
+    // mostra o motivo que o MetaApi mandou, sem nada que pareça token
+    const m=String(j?.message||'sem explicação').replace(/[\w.-]{60,}/g,'…').slice(0,400),oque=cam.endsWith('/deploy')?'ligar a conta':metodo==='POST'?'criar a conta':metodo==='PUT'?'gerar a página de login':'ver as contas';
+    console.error('MetaApi 403 ao '+oque+': '+m);throw new Erro('O MetaApi não deixou '+oque+'. Motivo deles: '+m)}
   if(r.status===429)throw new Erro('limite de consultas do MetaApi, volta em instantes',429);return{st:r.status,j}}
 const pausa=(j:any)=>Math.min(90,Math.max(10,+(/in (\d+) seconds/.exec(j?.message||'')?.[1]||30)));
 // página do próprio MetaApi onde o usuário digita login e senha da corretora; aqui eles nunca passam
