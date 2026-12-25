@@ -4,7 +4,7 @@ const Grafico=(()=>{
 const LC=window.LightweightCharts;if(!LC)return null;
 const UP='#089981',DN='#f23645',FUNDO='#131722',AZ='#2962ff',MM=[['e21','MM21','#7fe3ee',21],['e50','MM50','#f3b04b',50],['e200','MM200','#b58be0',200]];
 const TIPOS=[['velas','Velas'],['vazias','Velas vazias'],['barras','Barras'],['heikin','Heikin Ashi'],['linha','Linha'],['area','Área']];
-const PAD={v:3,mm:true,vol:true,rsi:false,zonas:true,ops:false,niv:false,bb:false,vwap:false,macd:false,atr:false,ses:false,dias:false,mxmn:false,ima:true,ag:true,tipo:'velas',escala:'normal'};
+const PAD={v:3,mm:true,vol:true,rsi:false,zonas:true,ops:false,niv:false,bb:false,vwap:false,macd:false,atr:false,ses:false,dias:false,mxmn:false,ima:true,ag:true,igual:true,tipo:'velas',escala:'normal'};
 let mtL=[],mtK='',ch,vela,vol,mms={},bb=[],vwap,sub={},marc,vb=[],ix=[],dp=[],linhas=[],vivoL=null,el,op,on,hover=null,chave='',ass='',ultV=null,ultP=0,plano='',caixas=[],niveis=[],dados=null,ex=null,ha=null,redesenha=()=>{};
 const pequeno=()=>el.clientWidth<500,EB=()=>pequeno()?6:9;
 /* ---------- velas à mostra ----------

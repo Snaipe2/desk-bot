@@ -124,7 +124,7 @@ function stats(tr){
 }
 // Veredito para "agora", no preço ao vivo. idade = há quanto tempo o preço foi lido (ms).
 // O sinal olha só as velas: a operação simulada em aberto não esconde uma entrada nova.
-function verdict(b,asset,now,price,idade=0,step=9e5,extra=[]){
+function verdict(b,asset,now,price,idade=0,step=9e5,extra=[],igual=false){
   const q=indicators(b),tr=replay(b,q,asset),st=stats(tr),n=b.length-1,i=n-1,conta=o=>Object.values(o).filter(Boolean).length;
   const last=tr[tr.length-1],open=last&&last.open?last:null,side=q.e50[i]>q.e200[i]?1:-1,ck=checks(b,q,i,side);
   const plano=(d,k)=>{const r=CFG.sl*q.atr[k];return{d,e:price,r,sl:price-d*r,tp1:price+d*CFG.tp1*r,tp2:price+d*CFG.tp2*r}};
@@ -133,7 +133,8 @@ function verdict(b,asset,now,price,idade=0,step=9e5,extra=[]){
   if(asset==='XAU'&&goldClosed(now))R.vetos.push('Mercado do ouro fechado');
   else if(now-b[n].t>Math.max(3e5,step*8/3))R.vetos.push('Cotação atrasada');
   R.vetos.push(...extra);
-  if(st.n>=10&&st.exp<=0)R.vetos.push('Regra no prejuízo no histórico recente');
+  // igual à Carteira: a regra perdendo vira aviso, não bloqueio
+  R.perdendo=st.n>=10&&st.exp<=0;if(R.perdendo&&!igual)R.vetos.push('Regra no prejuízo no histórico recente');
   // sinal da última vela fechada ou da anterior, valendo por duas velas
   for(const k of[i,i-1]){const d=signal(b,q,k);if(!d)continue;
     const e=b[k+1].o,t=b[k+1].t,r=CFG.sl*q.atr[k],anda=d*(price-e)/r;if(now-t>=2*step)break;

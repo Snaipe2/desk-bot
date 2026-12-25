@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.10"
+#property version   "1.20"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -16,8 +16,10 @@ input int    TesteTempo  = 15;    // Só no testador: tempo em minutos
 input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
 input bool   TesteSaida  = true;  // Só no testador: fechar antes do alvo
 input bool   TesteVeto   = true;  // Só no testador: parar com a regra no prejuízo
+input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira da regra
+input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "1.1"
+#define VERSAO  "1.2"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -330,6 +332,8 @@ struct Config
    double   maxperda;
    bool     saida;
    bool     veto;
+   bool     carteira; // entra em todo sinal novo, como a Carteira da regra
+   int      juntas;   // máximo de entradas abertas ao mesmo tempo em cada ativo
   };
 
 struct Ativo
@@ -590,6 +594,18 @@ bool Calcula(const int x,const int tempo)
 
 //---------------------------------------------------------------- posição aberta
 // Devolve o tempo (minutos) da posição do robô neste símbolo, 0 se não há, -1 se há posição de outra origem que impede entrar
+int Abertas(const string s)
+  {
+   int n=0;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+     {
+      ulong t=PositionGetTicket(i);
+      if(t>0 && PositionGetString(POSITION_SYMBOL)==s && Meu(PositionGetInteger(POSITION_MAGIC)))
+         n++;
+     }
+   return(n);
+  }
+
 int TemPosicao(const string s)
   {
    int r=0;
@@ -611,6 +627,8 @@ int TemPosicao(const string s)
 void Cuida(const int x)
   {
    string s=at[x].s;
+   datetime marca=0;
+   bool falhou=false;
    for(int k=PositionsTotal()-1;k>=0;k--)
      {
       ulong t=PositionGetTicket(k);
@@ -666,11 +684,14 @@ void Cuida(const int x)
          if(!Fecha(t,0.0,"DeskBot antes do alvo",f))
            {
             erro="fechar antes do alvo: "+f;
+            falhou=true;
             continue;
            }
         }
-      at[x].saidaEm=mo[x].t[i];
+      marca=mo[x].t[i];
      }
+   if(marca>0 && !falhou)
+      at[x].saidaEm=marca;
   }
 
 //---------------------------------------------------------------- limites do dia
@@ -767,9 +788,13 @@ void Procura(const int x,const string trava)
       return;
      }
    int tem=TemPosicao(s);
-   if(tem>0)
+   // igual à Carteira: um sinal novo entra mesmo com outra entrada aberta, até o limite. Só em conta hedge
+   bool igual=cfg.carteira && AccountInfoInteger(ACCOUNT_MARGIN_MODE)==ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
+   if(tem>0 && (!igual || Abertas(s)>=cfg.juntas))
      {
       at[x].acao="EM OPERACAO";
+      if(igual)
+         at[x].motivo="limite de "+I(cfg.juntas)+" entradas abertas";
       return;
      }
    if(!Calcula(x,cfg.tempo))
@@ -791,6 +816,17 @@ void Procura(const int x,const string trava)
      {
       at[x].motivo="faltam condições";
       return;
+     }
+   // sinal do mesmo lado logo em seguida é a mesma entrada: vale a primeira vela, como na Carteira
+   if(cfg.carteira)
+     {
+      if(k>n-2 && Sinal(mo[x],k-1)==d)
+         k--;
+      if(Sinal(mo[x],k-1)==d || Sinal(mo[x],k-2)==d)
+        {
+         at[x].motivo="continuação de uma entrada anterior";
+         return;
+        }
      }
    MqlTick q;
    if(!SymbolInfoTick(s,q) || q.ask<=0.0 || q.bid<=0.0)
@@ -832,7 +868,7 @@ void Procura(const int x,const string trava)
       at[x].motivo="spread alto demais";
       return;
      }
-   if(cfg.veto && at[x].p.n>=10 && at[x].p.media<=0.0)
+   if(cfg.veto && !cfg.carteira && at[x].p.n>=10 && at[x].p.media<=0.0)
      {
       at[x].motivo="regra no prejuízo no histórico recente";
       return;
@@ -1051,6 +1087,10 @@ void LeConfig(const string linha)
          cfg.saida=v=="1";
       if(k=="veto")
          cfg.veto=v=="1";
+      if(k=="carteira")
+         cfg.carteira=v=="1";
+      if(k=="juntas")
+         cfg.juntas=(int)Num(v,1,20,3);
       if(k=="tempo")
          cfg.tempo=(int)Num(v,1,1440,15);
       if(k=="risco")
@@ -1222,6 +1262,8 @@ int OnInit()
    cfg.maxperda=20.0;
    cfg.saida=TesteSaida;
    cfg.veto=TesteVeto;
+   cfg.carteira=teste && TesteIgual;
+   cfg.juntas=TesteJuntas;
    if(teste)
       cfg.real=true;
    string ouro=SimboloOuro;

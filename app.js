@@ -358,9 +358,11 @@ function drawBusca(){const n=Date.now(),l=Object.values(ativos()),r=l.map(a=>[a,
   $('buL').innerHTML=r.map(([a,[cor,t]])=>`<div class="bu"><i class="rd ${cor==='dn'&&a.v?.action!=='ENTRAR'?'off':''}"></i><p><b>${esc(C[a.k].name)} ${a.tf}</b> <span class="${cor}">${esc(t)}</span>${zonaTxt(a,n)}</p><small class="num">${a.visto?'checado há '+dur((n-Math.max(a.visto,a.at||0))/1e3):''}</small></div>`).join('')}
 
 /* ---------- cálculo ---------- */
+// entrada igual à Carteira: todo sinal vale, mesmo com a regra perdendo (ligado por padrão, em Ajustes)
+const igualCarteira=()=>G?.estado?.()?.igual!==false;
 function compute(a){
   if(!a.bars||a.bars.length<900)return;
-  const prev=a.v;a.v=E.verdict(a.bars,a.k,Date.now(),a.price,Date.now()-a.at,a.step,velasRuins(a));
+  const prev=a.v;a.v=E.verdict(a.bars,a.k,Date.now(),a.price,Date.now()-a.at,a.step,velasRuins(a),igualCarteira());
   if(a.step>=864e5)for(const x of a.v.bat)x.t+=432e5; // conta no dia da vela
   if(a.tf===S.tf&&a.v.action==='ENTRAR')alarmar(a);
   if(a.tf===S.tf)vigiaZona(a);
@@ -392,7 +394,7 @@ function ferr(){const on=G.estado(),mudo=k=>k==='vwap'&&(cur().k==='XAU'||S.tf==
   {const t=G.TIPOS.find(x=>x[0]===on.tipo);$('mTipo').innerHTML=svg(ICO[t[0]]);$('mTipo').setAttribute('aria-label','Tipo de gráfico: '+t[1]);$('mTipo').title=t[1]}$('dBar').hidden=!lapis;$('mDes').setAttribute('aria-pressed',lapis);$('cv').classList.toggle('lapis',lapis);for(const[i,m]of[['mTipo','tipo'],['mInd','ind'],['mEsc','aj']])$(i).setAttribute('aria-expanded',menu===m);
   $('gMenu').hidden=!menu;const liga=l=>l.map(([k,n])=>`<button role="switch" aria-checked="${on[k]&&!mudo(k)}" data-g="${k}"${mudo(k)?' disabled':''}><span>${k==='vol'&&cur().k==='XAU'?'Amplitude da vela':n}${mudo(k)?'<small>'+(S.tf==='1D'?'Só em tempos menores que 1 dia':'O ouro à vista não tem volume público')+'</small>':''}</span></button>`).join(''),
     um=(c,l)=>l.map(([k,n])=>`<button role="radio" aria-checked="${on[c]===k}" data-c="${c}" data-v="${k}"><span>${n}</span></button>`).join('');
-  $('gMenu').innerHTML=menu==='tipo'?G.TIPOS.map(([k,n])=>`<button role="radio" aria-checked="${on.tipo===k}" data-c="tipo" data-v="${k}"><span>${svg(ICO[k])}${n}</span></button>`).join(''):menu==='ind'?'<h3>Indicadores</h3>'+liga(IND)+'<h3>Do Desk Bot</h3>'+liga(APP):menu==='aj'?'<h3>Zoom</h3><div class="zz"><button data-z="0.77">Afastar</button><button data-z="1.3">Aproximar</button></div><h3>Escala de preço</h3>'+um('escala',ESC)+'<h3>Mostrar</h3>'+liga(AJ):'';
+  $('gMenu').innerHTML=menu==='tipo'?G.TIPOS.map(([k,n])=>`<button role="radio" aria-checked="${on.tipo===k}" data-c="tipo" data-v="${k}"><span>${svg(ICO[k])}${n}</span></button>`).join(''):menu==='ind'?'<h3>Indicadores</h3>'+liga(IND)+'<h3>Do Desk Bot</h3>'+liga(APP):menu==='aj'?'<h3>Zoom</h3><div class="zz"><button data-z="0.77">Afastar</button><button data-z="1.3">Aproximar</button></div><h3>Escala de preço</h3>'+um('escala',ESC)+'<h3>Mostrar</h3>'+liga(AJ)+'<h3>Regra</h3>'+liga([['igual','Entrar igual à Carteira da regra']]):'';
   desenhos()}
 const DICA={linha:'Arraste, ou toque no começo e no fim',raio:'Arraste, ou toque em dois pontos',ret:'Arraste de um canto ao outro',fib:'Arraste do começo ao fim do movimento',med:'Arraste para medir',h:'Toque no preço',v:'Toque no horário'};
 function desenhos(){const d=G.desenho.estado,on=G.estado();
@@ -534,7 +536,7 @@ function verdictMsg(t,m){$('verdict').className='';$('verdict').innerHTML=`<h3>$
 const CK={tendencia:'Tendência alinhada',macro:'Tendência longa',maiores:'2 tempos maiores a favor',forca:'Força (ADX > 20)',recuo:'Recuo até a média',gatilho:'Vela de gatilho',volatilidade:'Sem vela anormal'};
 function drawVerdict(a){
   const v=a.v,p=v.plan,lado=p.d>0?'COMPRA':'VENDA',sz=S.bank*S.risk/100/p.r;let t,c='',m;
-  if(v.action==='ENTRAR'){t=lado+' A MERCADO AGORA';c=p.d>0?'buy':'sell';m='As 7 condições bateram na última vela. '+(a.sem&&a.k==='XAU'?'Preço do futuro: na corretora, use as mesmas distâncias de stop e saídas a partir do seu preço. ':'')+avisoFluxo(a,p.d)+(v.st.n>=10?'Mesmo assim pode dar stop: neste tempo a regra acertou '+fmt(v.st.wr,0)+'% de '+v.st.n+' operações. ':'')+'Os níveis acompanham o preço ao vivo. Não entre se passar de '+px(p.limite)+' nem depois '+das(p.ate)+'.'+(v.open&&v.open.d!==p.d?' Este sinal é contrário à entrada anterior da regra: se ela ainda estiver aberta, não fique nos dois lados.':v.open&&v.open.t<v.sinal.t?' Se você já está na entrada anterior, não some outra posição.':'')}
+  if(v.action==='ENTRAR'){t=lado+' A MERCADO AGORA';c=p.d>0?'buy':'sell';m='As 7 condições bateram na última vela. '+(a.sem&&a.k==='XAU'?'Preço do futuro: na corretora, use as mesmas distâncias de stop e saídas a partir do seu preço. ':'')+avisoFluxo(a,p.d)+(v.perdendo?'Cuidado: neste tempo a regra está perdendo no histórico recente. ':'')+(v.st.n>=10?'Mesmo assim pode dar stop: neste tempo a regra acertou '+fmt(v.st.wr,0)+'% de '+v.st.n+' operações. ':'')+'Os níveis acompanham o preço ao vivo. Não entre se passar de '+px(p.limite)+' nem depois '+das(p.ate)+'.'+(v.open&&v.open.d!==p.d?' Este sinal é contrário à entrada anterior da regra: se ela ainda estiver aberta, não fique nos dois lados.':!igualCarteira()&&v.open&&v.open.t<v.sinal.t?' Se você já está na entrada anterior, não some outra posição.':'')}
   else if(v.action==='VETO'){t='NÃO ENTRAR';m='RISK bloqueou a '+lado.toLowerCase()+': '+v.vetos.join(', ').toLowerCase()+'.'}
   else if(v.action==='ATRASADO'){t='NÃO ENTRE ATRASADO';m='A '+lado.toLowerCase()+' '+das(v.sinal.t)+' saiu em '+px(v.sinal.e)+' e o preço já andou. Espere o próximo sinal.'}
   else{t='AGUARDAR';m=v.vetos.length?v.vetos.join(', ')+'.':v.ck.tendencia&&v.ck.macro&&v.ck.maiores&&v.ck.forca?'Lado provável: '+lado.toLowerCase()+'. Falta o preço recuar até a média de 21 ('+px(v.q.e21.at(-1))+') e uma vela fechar '+(p.d>0?'em alta acima':'em baixa abaixo')+' dela.':'Ainda não há '+lado.toLowerCase()+' segura: '+v.score+' de 7 condições. Os níveis abaixo são só referência no preço de agora.'}
