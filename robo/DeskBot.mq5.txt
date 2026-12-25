@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "1.20"
+#property version   "1.30"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -17,9 +17,10 @@ input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
 input bool   TesteSaida  = true;  // Só no testador: fechar antes do alvo
 input bool   TesteVeto   = true;  // Só no testador: parar com a regra no prejuízo
 input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira da regra
+input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "1.2"
+#define VERSAO  "1.3"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -333,6 +334,7 @@ struct Config
    bool     saida;
    bool     veto;
    bool     carteira; // entra em todo sinal novo, como a Carteira da regra
+   bool     todas;    // sem limites: se o risco não der, usa o lote mínimo
    int      juntas;   // máximo de entradas abertas ao mesmo tempo em cada ativo
   };
 
@@ -759,6 +761,8 @@ string Trava()
       return("ligue o botão Algo Trading no MetaTrader");
    if(!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) || !AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
       return("a corretora não permite robô nesta conta");
+   if(cfg.carteira && cfg.todas)
+      return("");
    int n=0;
    double l=0.0;
    Dia(n,l);
@@ -770,6 +774,21 @@ string Trava()
   }
 
 //---------------------------------------------------------------- entrada
+// % da conta que se perde se o stop bater com o menor lote
+double RiscoMinimo(const int x)
+  {
+   string s=at[x].s;
+   if(s=="" || mo[x].n<AQUECE)
+      return(0.0);
+   double p=SymbolInfoDouble(s,SYMBOL_ASK);
+   double r=SL_ATR*mo[x].atr[mo[x].n-2];
+   double conta=AccountInfoDouble(ACCOUNT_EQUITY);
+   double perda=0.0;
+   if(p<=0.0 || r<=0.0 || conta<=0.0 || !OrderCalcProfit(ORDER_TYPE_BUY,s,SymbolInfoDouble(s,SYMBOL_VOLUME_MIN),p,p-r,perda))
+      return(0.0);
+   return(-perda/conta*100.0);
+  }
+
 void Procura(const int x,const string trava)
   {
    at[x].acao="AGUARDAR";
@@ -790,7 +809,7 @@ void Procura(const int x,const string trava)
    int tem=TemPosicao(s);
    // igual à Carteira: um sinal novo entra mesmo com outra entrada aberta, até o limite. Só em conta hedge
    bool igual=cfg.carteira && AccountInfoInteger(ACCOUNT_MARGIN_MODE)==ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
-   if(tem>0 && (!igual || Abertas(s)>=cfg.juntas))
+   if(tem>0 && (!igual || (!cfg.todas && Abertas(s)>=cfg.juntas)))
      {
       at[x].acao="EM OPERACAO";
       if(igual)
@@ -863,7 +882,7 @@ void Procura(const int x,const string trava)
       at[x].motivo="mercado fechado ou cotação parada";
       return;
      }
-   if(q.ask-q.bid>0.15*r)
+   if(q.ask-q.bid>(cfg.carteira && cfg.todas ? 0.5 : 0.15)*r)
      {
       at[x].motivo="spread alto demais";
       return;
@@ -898,7 +917,10 @@ void Procura(const int x,const string trava)
    double maximo=SymbolInfoDouble(s,SYMBOL_VOLUME_MAX);
    if(lote>maximo)
       lote=maximo;
-   if(lote<SymbolInfoDouble(s,SYMBOL_VOLUME_MIN))
+   double minimo=SymbolInfoDouble(s,SYMBOL_VOLUME_MIN);
+   if(lote<minimo && cfg.carteira && cfg.todas)
+      lote=minimo;
+   if(lote<minimo)
      {
       at[x].motivo="saldo baixo: o lote mínimo arrisca "+N(-perda*SymbolInfoDouble(s,SYMBOL_VOLUME_MIN)/AccountInfoDouble(ACCOUNT_EQUITY)*100.0,1)+"% da conta";
       return;
@@ -955,7 +977,7 @@ string TextoEstado(const string trava)
       if(x>0)
          r+=",";
       r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"cond\":"+I(at[x].cond)+",\"lado\":"+I(at[x].lado)+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
-      r+=",\"n\":"+I(at[x].p.n)+",\"media\":"+N(at[x].p.media,3)+"}";
+      r+=",\"n\":"+I(at[x].p.n)+",\"media\":"+N(at[x].p.media,3)+",\"rm\":"+N(RiscoMinimo(x),1)+"}";
      }
    r+="],\"pos\":[";
    bool primeiro=true;
@@ -1089,6 +1111,8 @@ void LeConfig(const string linha)
          cfg.veto=v=="1";
       if(k=="carteira")
          cfg.carteira=v=="1";
+      if(k=="todas")
+         cfg.todas=v=="1";
       if(k=="juntas")
          cfg.juntas=(int)Num(v,1,20,3);
       if(k=="tempo")
@@ -1263,6 +1287,7 @@ int OnInit()
    cfg.saida=TesteSaida;
    cfg.veto=TesteVeto;
    cfg.carteira=teste && TesteIgual;
+   cfg.todas=teste && TesteTodas;
    cfg.juntas=TesteJuntas;
    if(teste)
       cfg.real=true;
