@@ -12,9 +12,9 @@ const pequeno=()=>el.clientWidth<500,EB=()=>pequeno()?6:9;
    aparece nessas velas reais, sem ser dividido. vb = velas na tela; ix = posição de cada uma no app; dp = o contrário. */
 function monta(a){const o=a.bars,n=o.length;vb=[];ix=[];dp=[];
   for(let i=0;i<n;i++){const x=o[i],z=vb.at(-1);
-    if(a.k==='XAU'&&a.step<=36e5&&i<n-1&&z&&op.fechado(x.t)){dp[i]=vb.length-1;continue}
+    if(!a.mt&&a.k==='XAU'&&a.step<=36e5&&i<n-1&&z&&op.fechado(x.t)){dp[i]=vb.length-1;continue}
     if(x.x){const g=x.g??'s'+Math.floor(x.t/a.step/4);if(z&&z.gr===g){z.h=Math.max(z.h,x.h);z.l=Math.min(z.l,x.l);z.c=x.c;z.v+=x.v;z.n++;ix[vb.length-1]=i}else{vb.push({...x,gr:g,n:1});ix.push(i)}}
-    else if(i<n-1&&z&&x.v===0&&x.h===x.l&&Math.abs(x.c-z.c)<.011){} // sem negócio
+    else if(!a.mt&&i<n-1&&z&&x.v===0&&x.h===x.l&&Math.abs(x.c-z.c)<.011){} // sem negócio
     else{vb.push(x);ix.push(i)}
     dp[i]=vb.length-1}}
 

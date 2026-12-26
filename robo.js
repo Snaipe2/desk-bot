@@ -1,6 +1,6 @@
 // Robô do MetaTrader 5: o app liga, ajusta e acompanha; quem opera é o robô instalado no MetaTrader.
 // A conversa passa por um banco Supabase do próprio usuário. O robô só entra com um código secreto; aqui fica só o resumo (hash) dele.
-function Robo({$,mcp,store,esc,fmt,px,toast,log,dm,hm,som,tempo,trocaTf}){
+function Robo({$,mcp,store,esc,fmt,px,toast,log,dm,hm,som,tempo,trocaTf,pedeVelas,velas}){
 const W=window.DeskWeb,SB='Supabase',PADRAO={ligado:0,real:0,ouro:1,btc:0,tempo:15,risco:.5,maxops:5,maxperda:3,todas:1,autolote:0,loteouro:.01,lotebtc:.01,tempos:255,momrap:0,aberto:1,contra:1};
 // quanto um stop tira da conta com o lote em uso: [lote, %]
 const risco1=(x,c)=>{if(!(x.rm>0))return null;const vm=x.vm||.01,l=c.autolote?Math.max(vm,Math.floor(vm*c.risco/x.rm/vm+1e-7)*vm):Math.max(vm,x.k==='XAU'?c.loteouro:c.lotebtc);return[l,x.rm*l/vm]};
@@ -8,7 +8,7 @@ const TEMPOS=[[1,'1 min'],[5,'5 min'],[15,'15 min'],[30,'30 min'],[60,'1 hora'],
 // O robô só entra no tempo aberto no gráfico. Trocar o tempo aqui grava lá; se outro aparelho trocar, este gráfico acompanha.
 const TF=['1m','5m','15m','30m','1h','2h','4h','1D'],bit=()=>1<<TF.indexOf(tempo()),soUm=n=>n>0&&(n&(n-1))===0;let tVez=0,tGrava=false,tVisto=null;
 function mudouTempo(){clearTimeout(tVez);tVez=setTimeout(async()=>{tVez=0;if(fase!=='pronto'||!D?.robo)return;const c={...PADRAO,...D.robo.cfg};if(!c.aberto||c.tempos===bit()&&c.momrap)return;if(tGrava)return mudouTempo();
-  tGrava=true;const b=bit();await grava({tempos:b,momrap:1});tGrava=false;const ok=D?.robo?.cfg.tempos===b;if(ok)tVisto=b;if(b!==bit())mudouTempo();else if(!ok)tVez=setTimeout(()=>{tVez=0;mudouTempo()},5e3)},700);desenha()}
+  tGrava=true;const b=bit();await grava({tempos:b,momrap:1});tGrava=false;const ok=D?.robo?.cfg.tempos===b;if(ok)tVisto=b;prox=0;if(b!==bit())mudouTempo();else if(!ok)tVez=setTimeout(()=>{tVez=0;mudouTempo()},5e3)},700);desenha()}
 function acertaTempo(){const c={...PADRAO,...D?.robo?.cfg};if(!D?.robo||!c.aberto){tVisto=null;return}if(tVez||tGrava)return;
   if(!soUm(c.tempos)||!c.momrap)return mudouTempo();
   if(c.tempos!==tVisto&&(c.tempos===bit()||trocaTf(TF[Math.log2(c.tempos)])))tVisto=c.tempos}
@@ -23,7 +23,12 @@ async function chama(tool,input){if(!mcp())throw Error('Abra o app dentro do Cla
 async function sql(query,ref=P.ref){const p=await chama('execute_sql',{project_id:ref,query}),s=typeof p==='string'?p:p?.result;if(Array.isArray(p))return p;if(Array.isArray(s))return s;
   const m=/<untrusted-data-[^>]*>\s*\n([\s\S]*?)\n\s*<\/untrusted-data-/.exec(s||'');if(!m)throw Error('Resposta inesperada do Supabase');return JSON.parse(m[1])}
 const LER=`select json_build_object('senha',(select count(*) from public.desk_acesso),'robo',(select json_build_object('cfg',cfg,'estado',estado,'idade',extract(epoch from now()-visto)) from public.desk_robo where id=1),'ops',(select coalesce(json_agg(d),'[]') from (select d from public.desk_ops order by fechada desc limit 30) z),'cmds',(select coalesce(json_agg(c),'[]') from (select id,cmd,arg,ok,msg,feito is not null as feito,extract(epoch from now()-criado) as idade from public.desk_cmd order by id desc limit 5) c)) as r`;
-async function ler(){const n=++rodada,r=W?await W.api({a:'ler'}):(await sql(LER))[0]?.r;if(n!==rodada)return;if(r)r.ops=r.ops.filter(x=>x.tempo===undefined||TEMPOS.some(t=>t[0]===+x.tempo));D=r;lidoEm=Date.now();fase=r?.robo?'pronto':'codigo';msg='';avisa();acertaTempo()}
+// velas do MetaTrader, só do que falta no gráfico
+const LERV=v=>`,'velas',json_build_object('m',${+v.m},${['XAU','BTC'].map(k=>`'${k}',(select coalesce(json_agg(json_build_array(t,o,h,l,c,v) order by t),'[]') from (select * from public.desk_mt where k='${k}' and m=${+v.m} and t>=${+v[k]||0} order by t desc limit 3000) z${k})`).join(',')})`;
+let semMt=false;
+async function ler(){const n=++rodada,v=semMt?null:{m:TEMPOS[TF.indexOf(tempo())][0],...pedeVelas()};let r;
+  if(W)r=await W.api({a:'ler',v});else try{r=(await sql(v?LER.replace(") as r",LERV(v)+") as r"):LER))[0]?.r}catch(e){if(!/desk_mt/.test(e.message))throw e;semMt=true;return ler()}
+  if(n!==rodada)return;if(r)r.ops=r.ops.filter(x=>x.tempo===undefined||TEMPOS.some(t=>t[0]===+x.tempo));D=r;lidoEm=Date.now();fase=r?.robo?'pronto':'codigo';msg='';const e=r?.robo?.estado;if(r?.velas&&e)velas(r.velas,+r.robo.idade,{XAU:e.vx||0,BTC:e.vb||0},e.corretora);avisa();acertaTempo()}
 // Compara com a leitura anterior e avisa o que abriu e fechou
 function avisa(){const pos=D.robo?.estado?.pos||[],a=new Map(pos.map(x=>[x.id,x])),ops=new Set(D.ops.map(x=>x.id));
   if(visto){for(const[id,x]of a)if(!visto.a.has(id)){som?.();toast('Operação aberta',lado(x.lado)+' '+nome(x.k),x.lado>0?'up':'dn',tn(x.tempo)+' · entrada '+px(x.e)+' · lote '+fmt(x.lote));log('SNIPER','MT5 abriu '+lado(x.lado).toLowerCase()+' de '+nome(x.k)+' em '+px(x.e))}
@@ -70,7 +75,7 @@ function desenha(){const el=$('robo');if(!el)return;let h='<div class="hd"><h2>R
     h+=`<button id="roL" role="switch" aria-checked="${!!c.ligado}" data-lig="ligado"><span>${c.ligado?'Ligado':'Desligado'}<small>${c.ligado?on?e.trava?esc(e.trava):pos.length?'Cuidando da operação aberta':(c.aberto?'Procurando entradas em '+tn(TEMPOS[TF.indexOf(tempo())][0])+', mesmo com o app fechado':'Procurando entradas, mesmo com o app fechado'):'Vai trabalhar assim que o MetaTrader responder':'Toque para ligar'}</small></span></button>
 ${c.aberto?`<p class="${bit()<4||bit()===128?'amb':'mut'}">${c.tempos===bit()?'O robô só entra em ':'Passando o robô para '}<b>${tn(TEMPOS[TF.indexOf(tempo())][0])}</b>, o tempo aberto no gráfico.${bit()<4?' Neste tempo, a regra perdeu muito no teste de um ano.':bit()===128?' Neste tempo, o stop fica muito longe e não foi testado.':''}</p>`:''}<p class="rs ${on?'up':'dn'}"><b>${on?'MetaTrader conectado':id===null?'Robô ainda não conectou':'MetaTrader sem contato há '+quanto}</b> ${e?`<span>conta ${e.real?'REAL':'demo'} final ${esc(e.conta)}, ${esc(e.corretora)}${e.vps?', no servidor virtual':''}</span>`:''}</p>`;
     if(!on&&id!==null)h+=`<p class="mut">Os números abaixo são da última conversa. Abra o MetaTrader ou confira o servidor virtual. O stop continua valendo na corretora.</p>`;
-    if(e&&['1.0','1.1','1.2','1.3','1.4','1.5','1.6','1.7','1.8','1.9','2.0','2.1','2.2','2.3','2.4','2.5','2.6','2.7'].includes(e.versao))h+=`<div class="po"><p><b>Tem robô novo: no rompimento, identifica se o preço continua ou volta.</b></p><p class="mut">No computador, copie, tecle F4 no MetaTrader, abra o seu robô, apague tudo, cole e tecle F7. O código de conexão continua o mesmo.</p><button data-x="robo">Copiar o robô novo</button></div>`;
+    if(e&&['1.0','1.1','1.2','1.3','1.4','1.5','1.6','1.7','1.8','1.9','2.0','2.1','2.2','2.3','2.4','2.5','2.6','2.7','2.8'].includes(e.versao))h+=`<div class="po"><p><b>Tem robô novo: o gráfico passa a mostrar as velas do seu MetaTrader.</b></p><p class="mut">No computador, copie, tecle F4 no MetaTrader, abra o seu robô, apague tudo, cole e tecle F7. O código de conexão continua o mesmo.</p><button data-x="robo">Copiar o robô novo</button></div>`;
     if(e?.erro)h+=`<p class="amb">${esc(e.erro)}</p>`;
     if(e)h+=`<dl class="num rn">${[['Saldo',din(e.saldo)],['Patrimônio',din(e.patrimonio)],['Hoje',sin(e.dia),cor(e.dia)],['Entradas hoje',c.todas?e.ops:e.ops+' de '+c.maxops]].map(([k,v,q])=>`<div><dt>${k}</dt><dd class="${q||''}">${v}</dd></div>`).join('')}</dl>`;
     for(const p of pos){const f=fecha[p.id]||fecha['*'];h+=`<div class="po ${p.lado>0?'buy':'sell'}"><div><b>${lado(p.lado)} ${nome(p.k)}</b> <span class="mut">${(+p.tam!==3?'Regra antiga':novo?'Suporte e resistência':'Momentum')}, ${fmt(p.lote)} lote, ${tn(p.tempo)}, desde ${dm(p.t*1e3)} ${hm(p.t*1e3)}</span><b class="r num ${cor(p.lucro)}">${sin(p.lucro)}</b></div>
@@ -102,8 +107,8 @@ $('robo').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.m=
 $('robo').addEventListener('change',e=>{const k=e.target.dataset.c;if(!k)return;const v=parseFloat(String(e.target.value).replace(',','.'));e.target.blur();html='';if(isFinite(v))grava({[k]:k==='maxops'?Math.round(v):k.startsWith('lote')?Math.round(v*100)/100:v});else desenha()});
 let lendo=false;
 async function tique(){if(!mcp()||document.hidden||!P||ocupado||lendo||fase==='erro'||fase==='novo'||fase==='senha'||Date.now()<prox){if(fase==='pronto')desenha();return}
-  lendo=true;prox=Date.now()+(Object.keys(fecha).length?2500:W?15e3:5e3);try{await ler();for(const k in fecha)if(Date.now()-fecha[k]>3e4||(k!=='*'&&!D.robo?.estado?.pos?.some(x=>x.id===k)))delete fecha[k]}
+  lendo=true;prox=Date.now()+(Object.keys(fecha).length?2500:5e3);try{await ler();for(const k in fecha)if(Date.now()-fecha[k]>3e4||(k!=='*'&&!D.robo?.estado?.pos?.some(x=>x.id===k)))delete fecha[k]}
   catch(e){msg=e.message;if(e.senha)fase='senha';else if(e.fatal||!D)fase='erro';prox=Date.now()+2e4}lendo=false;desenha()}
 desenha();setInterval(tique,1000);
 // linhas da operação do MetaTrader no gráfico
-return{mudouTempo,contra:()=>!!{...PADRAO,...D?.robo?.cfg,...pend}.contra,linhas:a=>(D?.robo?.estado?.pos||[]).filter(p=>p.k===a.k&&D.robo.idade<120).flatMap(p=>[['MT5 '+lado(p.lado).toUpperCase(),p.e,'#eef1f4'],['MT5 STOP',p.sl,'#f23645'],...(+p.tam===3?[]:[['MT5 ALVO',p.tp,'#089981']])]).filter(x=>x[1]>0)}}
+return{mudouTempo,jaLe:()=>{prox=0},contra:()=>!!{...PADRAO,...D?.robo?.cfg,...pend}.contra,linhas:a=>(D?.robo?.estado?.pos||[]).filter(p=>p.k===a.k&&D.robo.idade<120).flatMap(p=>[['MT5 '+lado(p.lado).toUpperCase(),p.e,'#eef1f4'],['MT5 STOP',p.sl,'#f23645'],...(+p.tam===3?[]:[['MT5 ALVO',p.tp,'#089981']])]).filter(x=>x[1]>0)}}

@@ -5,6 +5,25 @@ alter table public.desk_robo enable row level security;
 alter table public.desk_ops enable row level security;
 alter table public.desk_cmd enable row level security;
 revoke all on public.desk_robo, public.desk_ops, public.desk_cmd from anon, authenticated;
+create table if not exists public.desk_mt(k text not null check(k in('XAU','BTC')), m int not null, t bigint not null, o float8 not null, h float8 not null, l float8 not null, c float8 not null, v float8 not null, primary key(k,m,t));
+alter table public.desk_mt enable row level security;
+revoke all on public.desk_mt from anon, authenticated;
+-- velas que o robô manda do MetaTrader: "minuto,abertura,máxima,mínima,fechamento,volume;..."
+create or replace function public.desk_guarda(p_velas jsonb) returns void language plpgsql set search_path='' as $f$
+declare x jsonb; ult bigint;
+begin
+  if jsonb_typeof(p_velas) is distinct from 'array' then return; end if;
+  for x in select e from jsonb_array_elements(p_velas) e where e->>'k' in('XAU','BTC') and e->>'m' in('1','5','15','30','60','120','240','1440') loop
+    if x->>'c'='1' then delete from public.desk_mt where k=x->>'k' and m=(x->>'m')::int; end if;
+    insert into public.desk_mt(k,m,t,o,h,l,c,v)
+      select distinct on (p[1]::bigint) x->>'k',(x->>'m')::int,p[1]::bigint*60,p[2]::float8,p[3]::float8,p[4]::float8,p[5]::float8,p[6]::float8
+      from (select string_to_array(b,',') p from unnest(string_to_array(left(x->>'b',400000),';')) b) z where array_length(p,1)=6
+      on conflict(k,m,t) do update set o=excluded.o,h=excluded.h,l=excluded.l,c=excluded.c,v=excluded.v;
+    select max(t) into ult from public.desk_mt where k=x->>'k' and m=(x->>'m')::int;
+    delete from public.desk_mt where k=x->>'k' and m=(x->>'m')::int and t<ult-(x->>'m')::bigint*600000;
+  end loop;
+end $f$;
+revoke all on function public.desk_guarda(jsonb) from public, anon, authenticated;
 create or replace function public.desk_sync(p_token text, p_inst text, p_estado jsonb, p_feitos jsonb, p_ops jsonb) returns text language plpgsql security definer set search_path='' as $f$
 declare r public.desk_robo; esp boolean; s text; c record;
 begin
@@ -14,8 +33,9 @@ begin
   end if;
   esp := r.inst is not null and r.inst<>p_inst and r.inst_visto > now()-case when r.inst='nuvem' then interval '200 seconds' else interval '40 seconds' end;
   if not esp then
-    update public.desk_robo set estado=p_estado, visto=now(), inst=p_inst, inst_visto=now() where id=1;
+    update public.desk_robo set estado=p_estado-'velas', visto=now(), inst=p_inst, inst_visto=now() where id=1;
     insert into public.desk_ops(id,d,fechada) select x->>'id', x, (x->>'fe')::bigint from jsonb_array_elements(coalesce(p_ops,'[]')) x on conflict(id) do update set d=excluded.d, fechada=excluded.fechada;
+    perform public.desk_guarda(p_estado->'velas');
     update public.desk_cmd k set feito=now(), ok=(x->>'ok')::boolean, msg=left(x->>'msg',200) from jsonb_array_elements(coalesce(p_feitos,'[]')) x where k.id=(x->>'id')::bigint and k.feito is null;
   end if;
   s := 'cfg;espera='||case when esp then '1' else '0' end;

@@ -5,7 +5,7 @@
 //| Quem liga e ajusta é o app. Conta real só se você liberar nele.  |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.80"
+#property version   "2.90"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -19,10 +19,11 @@ input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pe
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 
 #define CANAL   20           // velas do canal de resistência e suporte
-#define VERSAO  "2.8"
+#define VERSAO  "2.9"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
+#define VELAS   3000   // velas de cada tempo enviadas para o gráfico do app
 #define TAMANHO 2000
 #define TEMPOS  8            // 1, 5, 15, 30 min, 1, 2, 4 horas e 1 dia
 #define MESAS   16           // cada ativo em cada tempo
@@ -782,6 +783,104 @@ void Procura(const int x,const string trava)
   }
 
 //---------------------------------------------------------------- conversa com o app
+//---------------------------------------------------------------- velas da corretora para o gráfico do app
+datetime velaEnv[MESAS];    // última vela já guardada no app, 0 = falta mandar o histórico
+datetime velaPen[MESAS];    // o que foi neste envio, só vale depois da resposta
+string   velaUlt[MESAS];
+string   velaTxt[MESAS];
+int      velaTam=VELAS;
+bool     velaFalta=false;
+bool     velaCheia=false;
+
+// Um histórico por envio, começando pelo tempo aberto no gráfico; depois, só as velas que mudaram
+string TextoVelas()
+  {
+   string r="";
+   velaCheia=false;
+   velaFalta=false;
+   for(int p=0;p<2;p++)
+      for(int x=0;x<MESAS;x++)
+        {
+         bool aberto=((cfg.tempos>>(x%TEMPOS))&1)==1;
+         if(aberto!=(p==0))
+            continue;
+         velaPen[x]=0;
+         if(at[x].s=="")
+            continue;
+         bool cheia=velaEnv[x]==0;
+         if(cheia && velaCheia)
+           {
+            velaFalta=true;
+            continue;
+           }
+         MqlRates b[];
+         ArraySetAsSeries(b,false);
+         int n=CopyRates(at[x].s,Periodo(at[x].tempo),0,cheia ? velaTam : 300,b);
+         if(n<1 || (cheia && n<950))
+            continue;
+         int i=0;
+         if(!cheia)
+           {
+            if(b[0].time>velaEnv[x])   // ficou muito tempo sem internet: manda tudo de novo
+              {
+               velaEnv[x]=0;
+               velaFalta=true;
+               continue;
+              }
+            while(i<n-1 && b[i].time<velaEnv[x])
+               i++;
+           }
+         int dig=(int)SymbolInfoInteger(at[x].s,SYMBOL_DIGITS);
+         string t="";
+         for(;i<n;i++)
+           {
+            if(t!="")
+               t+=";";
+            t+=I(Utc(b[i].time)/60)+","+N(b[i].open,dig)+","+N(b[i].high,dig)+","+N(b[i].low,dig)+","+N(b[i].close,dig)+","+I((long)b[i].tick_volume);
+           }
+         if(!cheia && t==velaUlt[x])
+            continue;
+         if(cheia)
+            velaCheia=true;
+         velaPen[x]=b[n-1].time;
+         velaTxt[x]=cheia ? "" : t;
+         if(r!="")
+            r+=",";
+         r+="{\"k\":"+J(at[x].k)+",\"m\":"+I(at[x].tempo)+",\"c\":"+(cheia ? "1" : "0")+",\"b\":\""+t+"\"}";
+        }
+   return(r);
+  }
+
+// Resposta do app: confirma o que chegou
+void VelasChegaram(const bool ok)
+  {
+   if(!ok)
+     {
+      if(velaCheia)
+         velaTam=(int)MathMax(1000,velaTam-500);   // internet fraca: tenta um envio menor
+      return;
+     }
+   if(espera)
+      return;
+   velaTam=VELAS;
+   for(int x=0;x<MESAS;x++)
+      if(velaPen[x]>0)
+        {
+         velaEnv[x]=velaPen[x];
+         velaUlt[x]=velaTxt[x];
+        }
+  }
+
+// Tempos que o gráfico já pode mostrar com as velas da corretora, um bit para cada
+int VelasProntas(const int de)
+  {
+   int m=0;
+   for(int i=0;i<TEMPOS;i++)
+      if(velaEnv[de+i]>0)
+         m+=1<<i;
+   return(m);
+  }
+
 string TextoEstado(const string trava)
   {
    int n=0;
@@ -793,7 +892,7 @@ string TextoEstado(const string trava)
       conta=StringSubstr(conta,c-4);
    string r="{\"versao\":"+J(VERSAO)+",\"conta\":"+J(conta)+",\"real\":"+B(ContaReal())+",\"corretora\":"+J(AccountInfoString(ACCOUNT_COMPANY));
    r+=",\"moeda\":"+J(AccountInfoString(ACCOUNT_CURRENCY))+",\"saldo\":"+N(AccountInfoDouble(ACCOUNT_BALANCE),2)+",\"patrimonio\":"+N(AccountInfoDouble(ACCOUNT_EQUITY),2);
-   r+=",\"vps\":"+B(TerminalInfoInteger(TERMINAL_VPS)!=0)+",\"trava\":"+J(trava)+",\"erro\":"+J(erro)+",\"ops\":"+I(n)+",\"dia\":"+N(l,2)+",\"at\":[";
+   r+=",\"vps\":"+B(TerminalInfoInteger(TERMINAL_VPS)!=0)+",\"trava\":"+J(trava)+",\"erro\":"+J(erro)+",\"ops\":"+I(n)+",\"dia\":"+N(l,2)+",\"vx\":"+I(VelasProntas(0))+",\"vb\":"+I(VelasProntas(TEMPOS))+",\"velas\":["+TextoVelas()+"],\"at\":[";
    bool virgula=false;
    for(int x=0;x<MESAS;x++)
      {
@@ -1015,6 +1114,7 @@ void Conversa(const string trava)
    if(cod!=200)
      {
       int motivo=GetLastError();
+      VelasChegaram(false);
       falhas++;
       if(caiu==0)
          caiu=TimeLocal();
@@ -1065,6 +1165,7 @@ void Conversa(const string trava)
       if(StringFind(partes[i],"cmd;")==0 && !espera)
          Executa(partes[i]);
      }
+   VelasChegaram(true);
   }
 
 //---------------------------------------------------------------- ciclo
@@ -1081,7 +1182,7 @@ void Ciclo(const bool relogio)
    if(teste || !relogio || urlBase=="")
       return;
    int pausa=5;
-   if(confirmar || feitos!="")
+   if(confirmar || feitos!="" || velaFalta)
       pausa=1;
    if(falhas>0)            // tenta logo e vai espaçando: 2, 4, 8 e até 15 segundos
       pausa=falhas>3 ? 15 : (1<<falhas);
@@ -1153,6 +1254,10 @@ int OnInit()
       at[x].lado=0;
       at[x].acao="AGUARDAR";
       at[x].motivo="";
+      velaEnv[x]=0;
+      velaPen[x]=0;
+      velaUlt[x]="";
+      velaTxt[x]="";
       mo[x].n=0;
       if(at[x].s!="" && !SymbolSelect(at[x].s,true))
          at[x].s="";

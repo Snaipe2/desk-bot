@@ -25,7 +25,11 @@ async function entrar(senha:unknown){
 async function sessao(req:Request){const t=/^Bearer ([0-9a-f]{64})$/.exec(req.headers.get('authorization')||'')?.[1];if(!t)throw new Erro('Entre com a senha',401);
   const h=await sha(t),x=await sql`update public.desk_sessao set visto=now() where hash=${h} and visto>now()-interval '30 days' returning hash`;if(!x.length)throw new Erro('Entre de novo com a senha',401);return h}
 async function garante(){await sql`insert into public.desk_robo(id,token_hash,cfg) values(1,${await sha(sorteia())},${sql.json(PADRAO)}) on conflict(id) do nothing`}
-async function ler(){return(await sql`select json_build_object('robo',(select json_build_object('cfg',cfg,'estado',estado,'idade',extract(epoch from now()-visto)) from public.desk_robo where id=1),
+// velas do MetaTrader do tempo pedido, a partir das que o app já tem
+async function velas(v:any){const m=+v?.m;if(![1,5,15,30,60,120,240,1440].includes(m))return null;const o:Record<string,number[][]>={};
+  await Promise.all(['XAU','BTC'].map(async k=>{const de=Math.max(0,Math.floor(+v[k]||0));o[k]=(await sql`select coalesce(json_agg(json_build_array(t,o,h,l,c,v) order by t),'[]') r from (select * from public.desk_mt where k=${k} and m=${m} and t>=${de} order by t desc limit 3000) z`)[0].r}));return{m,...o}}
+async function ler(v?:any){const r=await lerRobo();if(v)r.velas=await velas(v);return r}
+async function lerRobo(){return(await sql`select json_build_object('robo',(select json_build_object('cfg',cfg,'estado',estado,'idade',extract(epoch from now()-visto)) from public.desk_robo where id=1),
   'ops',(select coalesce(json_agg(d),'[]') from (select d from public.desk_ops order by fechada desc limit 20) z),
   'cmds',(select coalesce(json_agg(json_build_object('ok',ok,'msg',msg,'feito',feito is not null,'idade',extract(epoch from now()-criado))),'[]') from (select * from public.desk_cmd order by id desc limit 5) y)) r`)[0].r}
 Deno.serve(async(req:Request)=>{
@@ -34,7 +38,7 @@ Deno.serve(async(req:Request)=>{
     if(b?.a==='entrar')return resp(await entrar(b.senha));
     const h=await sessao(req);
     switch(b.a){
-      case'ler':return resp(await ler());
+      case'ler':return resp(await ler(b.v));
       case'sair':await sql`delete from public.desk_sessao where hash=${h}`;return resp({ok:true});
       case'gravar':{const c=limpaCfg(b.cfg);if(!Object.keys(c).length)throw new Erro('Ajuste inválido');await garante();await sql`update public.desk_robo set cfg=cfg||${sql.json(c as any)} where id=1`;return resp(await ler())}
       case'comando':{if(!['fechar','fechar_tudo'].includes(b.cmd)||!/^\d{0,20}$/.test(b.arg??''))throw new Erro('Comando inválido');await sql`insert into public.desk_cmd(cmd,arg) values(${b.cmd},${b.arg||''})`;return resp({ok:true})}

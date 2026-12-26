@@ -101,7 +101,7 @@ function semCota(txt){if(!/credit|limit/i.test(txt))return false;
 // Velas guardadas no aparelho: ao reabrir, só se busca o que falta
 const db=new Promise(ok=>{try{const q=indexedDB.open('deskbot',1);q.onupgradeneeded=()=>q.result.createObjectStore('velas');q.onsuccess=()=>ok(q.result);q.onerror=q.onblocked=()=>ok(null)}catch(e){ok(null)}});
 async function lerVelas(a){const d=await db;if(!d)return null;return new Promise(ok=>{try{const q=d.transaction('velas').objectStore('velas').get(chaveDB(a));q.onsuccess=()=>ok(q.result?.bars?.length>=900?q.result:null);q.onerror=()=>ok(null)}catch(e){ok(null)}})}
-async function salvar(a){if(!a.bars||a.bars.length<900||Date.now()-(a.salvo||0)<6e4)return;a.salvo=Date.now();const d=await db;if(d)try{d.transaction('velas','readwrite').objectStore('velas').put({bars:a.bars,real:a.real||0,dif:a.dif??null,sem:!!a.sem},chaveDB(a))}catch(e){}}
+async function salvar(a){if(a.mt||!a.bars||a.bars.length<900||Date.now()-(a.salvo||0)<6e4)return;a.salvo=Date.now();const d=await db;if(d)try{d.transaction('velas','readwrite').objectStore('velas').put({bars:a.bars,real:a.real||0,dif:a.dif??null,sem:!!a.sem},chaveDB(a))}catch(e){}}
 async function tdSeries(a,n,opt){
   if(a.src!=='TD')throw new Error('Binance: app fechado por mais tempo do que as velas públicas cobrem. Escolha Twelve Data');
   if(!tdLivre())throw new Error(TD+': '+msgCota());
@@ -173,20 +173,44 @@ function analisaVivo(a,nova){const n=Date.now();if(!a.v)return;const d=E.rompe(a
   if(a.run||!urge&&n-(a.cv||0)<1e3){a.cvT??=setTimeout(()=>{a.cvT=null;if(a.v)analisaVivo(a,false)},1050);return}
   a.cv=n;compute(a);if(urge&&!S.busy&&a===cur())panels()}
 function chegou(k,l){const a=ativos()[k],u=VIVO[k]?.t||0,h=Date.now();l=l.filter(x=>x.t>=u);if(!l.length)return;
-  VIVO[k]={...l.at(-1),h};if(!a?.bars)return;let nova=false;
+  VIVO[k]={...l.at(-1),h};if(passou(k,l.at(-1).p)||!a?.bars)return;let nova=false;
   if(k==='BTC')for(const x of l)nova=poe(a,x.p,x.t)||nova;
   else{if(a.run)return;const n=a.bars.length;if(!precoOuro(a,SC.XAU))return;nova=a.bars.length>n}
   analisaVivo(a,nova)}
 // sem a conexão em tempo real (dentro do Claude, ou se ela cair), pergunta o preço do BTC a cada segundo
 let rap=0,rapN=0;async function rapido(){const a=cur(),n=Date.now();if(!mcp||document.hidden||rap||n<rapN||a.k!=='BTC'||!a.bars||a.run||aoVivo('BTC'))return;
-  rap=1;try{const p=+(await call(CR,'get_ticker',{instrument_name:'BTC_USDT'})).last;if(p>0&&!a.run&&!aoVivo('BTC'))analisaVivo(a,poe(a,p,Date.now()))}catch(e){rapN=Date.now()+1e4}finally{rap=0}}
+  rap=1;try{const p=+(await call(CR,'get_ticker',{instrument_name:'BTC_USDT'})).last;if(p>0&&!aoVivo('BTC')&&!passou('BTC',p)&&!a.run)analisaVivo(a,poe(a,p,Date.now()))}catch(e){rapN=Date.now()+1e4}finally{rap=0}}
 async function tickBTC(a){
   const[t,b,r]=await Promise.all([call(CR,'get_ticker',{instrument_name:'BTC_USDT'}),call(CR,'get_book',{instrument_name:'BTC_USDT',depth:50}),call(CR,'get_trades',{instrument_name:'BTC_USDT',count:50})]);
   const p=+t.last;if(!(p>0))return;
-  a.book=b;a.trades=r.data||[];if(aoVivo('BTC')){a.err='';return}a.price=p;a.at=Date.now();
+  a.book=b;a.trades=r.data||[];if(a.mt||aoVivo('BTC')){if(a.mt&&!aoVivo('BTC'))passou('BTC',p);a.err='';return}a.price=p;a.at=Date.now();
   const s=abre(a),L=a.bars.at(-1);
   if(s>L.t)a.bars.push({t:s,o:p,h:p,l:p,c:p,v:0});else{L.c=p;L.h=Math.max(L.h,p);L.l=Math.min(L.l,p)}
   a.err=''}
+/* ---------- velas do MetaTrader ----------
+   Com o robô conectado, o gráfico e a análise usam as velas da corretora do usuário, sem ajuste nenhum. O robô manda a cada
+   5 segundos; entre um envio e outro, a vela de agora acompanha o preço em tempo real, e o envio seguinte a corrige. */
+const MT={},ATIVOS=['XAU','BTC'],mt=k=>MT[k+S.tf]??={},RAST={XAU:[],BTC:[]},mtVivo=k=>{const m=mt(k);return m.bars?.length>=900&&m.ok&&Date.now()-m.h<9e4};let mapaMt={h:0};
+function pedeVelas(){const o={};for(const k of ATIVOS){const m=mt(k);o[k]=m.bars?.length>=900?m.bars.at(-1).t/1e3:0}return o}
+function velasMt(v,idade,mapa,corr){const f=Object.keys(TFS).find(x=>TFS[x].s===v.m*6e4);if(f!==S.tf)return;mapaMt={...mapa,h:Date.now()-idade*1e3};
+  for(const k of ATIVOS){const m=mt(k),nb=(v[k]||[]).map(x=>({t:x[0]*1e3,o:x[1],h:x[2],l:x[3],c:x[4],v:x[5]}));
+    if(!m.bars){if(nb.length<900)continue;m.bars=nb}
+    else if(!nb.length||nb[0].t>m.bars.at(-1).t){m.bars=null;continue} // buraco: pede tudo de novo
+    else m.bars=m.bars.filter(b=>b.t<nb[0].t).concat(nb).slice(-5200);
+    m.corr=corr||'';m.ok=!!(mapa[k]>>Object.keys(TFS).indexOf(f)&1);m.h=Date.now()-idade*1e3;m.n=(m.n||0)+1;
+    // diferença entre a corretora e o preço em tempo real, no mesmo instante
+    const r=RAST[k].reduce((a,x)=>!a||Math.abs(x.h-m.h)<Math.abs(a.h-m.h)?x:a,null),d=r&&Math.abs(r.h-m.h)<4e3?m.bars.at(-1).c-r.p:null;m.dif=d!==null&&Math.abs(d/r.p)<.01?d:null}}
+// Coloca as velas da corretora no gráfico; devolve true enquanto elas mandam
+function usaMt(a){const m=mt(a.k);if(!mtVivo(a.k)){
+    // acabou de trocar de tempo e o robô tem essas velas: espera por elas em vez de mostrar outra fonte
+    const n=Date.now();if(!a.run&&n-S.troca<6e3&&n-mapaMt.h<6e4&&mapaMt[a.k]>>Object.keys(TFS).indexOf(S.tf)&1)return true;
+    if(a.mt&&!a.run){a.mt=false;a.bars=a.v=a.an=a.zs=null;a.dif=null;a.sem=false;a.try=a.cand=0;log('CHIEF',a.k+': MetaTrader sem resposta, usando a fonte reserva');panels()}return a.mt}
+  if(a.run||a.mt&&a.mtn===m.n)return true;const era=a.mt;a.bars=m.bars.map(b=>({...b}));a.mt=true;a.mtn=m.n;a.price=a.bars.at(-1).c;a.at=a.visto=m.h;a.err='';a.stale=false;a.parado=0;a.imovel=false;a.nv=(a.nv||0)+1;
+  if(!era){a.v=a.an=a.zs=null;log('SCOUT',a.k+': velas da sua corretora')}
+  const r=RAST[a.k].at(-1);if(r&&Date.now()-r.h<3e3)moveMt(a,r.p);compute(a);if(!S.busy&&a===cur())panels();return true}
+function moveMt(a,p){const m=mt(a.k);if(m.dif==null||a.k==='XAU'&&E.goldClosed(Date.now()))return false;return poe(a,Math.round((p+m.dif)*100)/100,Date.now())}
+// todo preço em tempo real passa por aqui; devolve true se o gráfico está com as velas da corretora
+function passou(k,p){const l=RAST[k],h=Date.now();l.push({h,p});while(l.length>2&&h-l[0].h>12e4)l.shift();const a=ativos()[k];if(!a.mt||!a.bars)return false;analisaVivo(a,moveMt(a,p));return true}
 /* ---------- varredura ao vivo: futuros da Crypto.com (book, negócios, volume, contratos abertos) ---------- */
 const SC={BTC:{i:'BTCUSD-PERP',u:'BTC',c:4},XAU:{i:'XAUUSD-PERP',u:'oz',c:2}};
 for(const k in SC)Object.assign(SC[k],{book:null,bt:0,flow:null,ft:0,tk:null,oi:[],vol:{},d1:null,dif:[],last:{},er:{}});
@@ -195,7 +219,7 @@ const fresco=(t,s)=>Date.now()-t<s*1e3;
 // cada leitura no seu ritmo; uma falha não derruba as outras
 async function ler(s,nome,cada,fn){const n=Date.now();if(n-(s.last[nome]||0)<cada)return;s.last[nome]=n;try{await fn();delete s.er[nome]}catch(e){s.er[nome]=e.message}}
 function precoOuro(a,s){const viv=aoVivo('XAU'),t0=viv?VIVO.XAU.h:s.bt,meio=viv?VIVO.XAU.p:s.book?.meio; // preço do ouro à vista ao vivo: meio do book do futuro + diferença medida contra o Twelve Data
-  if(a.parado||(a.sem?a.dif==null:!s.dif.length)||!meio||!fresco(t0,10)||!a.td||Date.now()-a.td>6e5||E.goldClosed(Date.now()))return;
+  if(a.mt||a.parado||(a.sem?a.dif==null:!s.dif.length)||!meio||!fresco(t0,10)||!a.td||Date.now()-a.td>6e5||E.goldClosed(Date.now()))return;
   const p=meio+(a.sem?a.dif:med(s.dif));if(Math.abs(p/a.tdp-1)>(Date.now()-a.td<7e4?.005:.02))return;
   const L=a.bars.at(-1),ag=abre(a);a.price=p;a.at=t0;if(ag===L.t){L.c=p;L.h=Math.max(L.h,p);L.l=Math.min(L.l,p)}else if(viv&&ag-L.t===a.step)a.bars.push({t:ag,o:p,h:p,l:p,c:p,v:0});return true}
 async function medeOuro(a){const s=SC.XAU;a.td=Date.now();a.tdp=a.bars.at(-1).c;
@@ -206,7 +230,7 @@ async function medeOuro(a){const s=SC.XAU;a.td=Date.now();a.tdp=a.bars.at(-1).c;
 async function varrer(){
   const a=cur(),s=SC[a.k],n=()=>Date.now();if(!a.bars)return;
   await Promise.all([
-    ler(s,'book',a.k==='XAU'&&!aoVivo('XAU')?1500:5e3,async()=>{const b=E.lerBook(await call(CR,'get_book',{instrument_name:s.i,depth:50}));if(!b)throw new Error(CR+': book vazio');s.book=b;s.bt=n()}),
+    ler(s,'book',a.k==='XAU'&&!aoVivo('XAU')?1500:5e3,async()=>{const b=E.lerBook(await call(CR,'get_book',{instrument_name:s.i,depth:50}));if(!b)throw new Error(CR+': book vazio');s.book=b;s.bt=n();if(a.k==='XAU'&&!aoVivo('XAU'))passou('XAU',b.meio)}),
     ler(s,'flow',1e4,async()=>{s.flow=E.lerFluxo((await call(CR,'get_trades',{instrument_name:s.i,count:150}))?.data,n());s.ft=n()}),
     ler(s,'tk',1e4,async()=>{const t=await call(CR,'get_ticker',{instrument_name:s.i});s.tk={last:+t.last,ch:+t.change*100,hi:+t.high,lo:+t.low,usd:+t.volume_value,oi:+t.open_interest};s.oi=[...s.oi,{t:n(),v:s.tk.oi}].filter(x=>n()-x.t<36e5)}),
     ler(s,'vol'+a.tf,6e4,async()=>{const v=crBars(await call(CR,'get_candlestick',{instrument_name:s.i,timeframe:a.tf}));if(v.length>21){const m=v.slice(-22,-2).reduce((t,x)=>t+x.v,0)/20;s.vol[a.tf]={x:m?v.at(-2).v/m:0,q:v.at(-2).v}}}),
@@ -241,7 +265,7 @@ function drawScan(a){
   h+=`<p class="mut">${a.k==='XAU'?'O ouro à vista não tem book nem volume público. Estes dados são do futuro de ouro da Crypto.com, que tem pouco volume. ':'Dados do futuro de BTC da Crypto.com, uma corretora só, não o mercado inteiro. '}Book, fluxo e volume não mudam a entrada: ainda não há histórico para provar que ajudam.</p>`;
   const eC=s.er.book||s.er.flow||s.er.tk||(a.err.startsWith(CR)?a.err:''),eT=a.err&&!a.err.startsWith(CR)?a.err:'';
   h+=`<p class="ap"><span class="${eC||!s.bt?'dn':'up'}">●</span> ${eC?esc(eC):'Crypto.com '+(s.bt?'conectada':'conectando')} ${a.src==='BN'?'<span class="mut">●</span> '+(eT?esc(eT):'Twelve Data desligada'):`<span class="${eT?'dn':tdLivre()?'up':'amb'}">●</span> ${eT?esc(eT):tdLivre()?'Twelve Data conectada':'Twelve Data: '+esc(msgCota())+'. O app segue pela Crypto.com'}`}</p>`;
-  if(a.k==='XAU'&&a.fonte)h+=`<p class="mut">Velas do ouro agora: ${a.sem?'preço do futuro (Binance e Crypto.com), que pode ficar alguns dólares longe do ouro à vista da sua corretora':a.fonte===TD?'preço à vista, Twelve Data':'futuro da Crypto.com ajustado ao preço à vista, até a próxima conferência'}. Consultas ao Twelve Data hoje neste aparelho: ${cota().n}.</p>`;
+  if(a.k==='XAU'&&a.fonte&&!a.mt)h+=`<p class="mut">Velas do ouro agora: ${a.sem?'preço do futuro (Binance e Crypto.com), que pode ficar alguns dólares longe do ouro à vista da sua corretora':a.fonte===TD?'preço à vista, Twelve Data':'futuro da Crypto.com ajustado ao preço à vista, até a próxima conferência'}. Consultas ao Twelve Data hoje neste aparelho: ${cota().n}.</p>`;
   el.innerHTML=h}
 
 // ----- ouro: Twelve Data confere (à vista), Crypto.com mantém (futuro ajustado ao preço à vista) -----
@@ -305,7 +329,7 @@ async function candOuro(a){
 // Com o mercado parado, o Twelve Data segue mandando velas que variam centavos. Pega feriado que não está no calendário.
 function imovel(a){const n=Date.now();if(a.k!=='XAU'||a.fonte!==TD||a.step>9e5||E.goldClosed(n)||E.goldClosed(n-48e5))return false;
   const c=a.bars.filter(b=>b.t>=n-45e5&&!b.x).map(b=>b.c);return c.length>=4&&(Math.max(...c)-Math.min(...c))/c[0]<.0003}
-function velasRuins(a){if((a.imovel=imovel(a)))return['Preço do ouro sem movimento, possível feriado'];if(a.k!=='XAU'||a.fonte!==CR)return[];const l=a.bars.slice(-21,-1);
+function velasRuins(a){if(a.mt)return[];if((a.imovel=imovel(a)))return['Preço do ouro sem movimento, possível feriado'];if(a.k!=='XAU'||a.fonte!==CR)return[];const l=a.bars.slice(-21,-1);
   return l.filter(b=>!b.x&&b.t>a.real&&b.h===b.l).length>=5?['Ouro com poucos negócios na fonte reserva']:[]}
 
 /* ---------- alarme sonoro: toca sem parar até apertar OK ---------- */
@@ -501,9 +525,10 @@ const dl=o=>'<dl class="num">'+o.map(([k,v,c])=>`<div><dt>${k}</dt><dd class="${
 function drawFonte(a){
   $('fonB').innerHTML=[['TD','Twelve Data'],['BN','Binance']].map(([k,n])=>`<button data-s="${k}" aria-pressed="${k===FONTE}">${n}</button>`).join('');
   if(W&&FONTE==='TD'&&!W.td()){if(!$('tdK'))$('fonT').innerHTML='<label>Chave grátis do twelvedata.com<input id="tdK" autocomplete="off" spellcheck="false"></label><small>Fica só neste aparelho.</small>';return}
-  $('fonT').textContent=FONTE==='BN'?'Histórico da Binance, continuado ao vivo pela Crypto.com. Sem cota diária.'+(a.k==='XAU'?' Ouro em preço de futuro.':'')
+  if(a.mt){$('fonT').textContent='Agora: velas do seu MetaTrader'+(mt(a.k).corr?', '+mt(a.k).corr:'')+', sem nenhum ajuste. A fonte acima só entra se o MetaTrader ficar sem resposta.';return}
+  $('fonT').textContent='Reserva, enquanto o seu MetaTrader não manda as velas. '+(FONTE==='BN'?'Histórico da Binance, continuado ao vivo pela Crypto.com. Sem cota diária.'+(a.k==='XAU'?' Ouro em preço de futuro.':'')
     :!tdLivre()?'Twelve Data: '+msgCota()+'. Até lá, o app segue sem ele, com a Crypto.com ao vivo.':!a.bars?'Buscando histórico do Twelve Data.'
-    :a.sem?'Twelve Data não respondeu ainda. Por enquanto, uso Binance e Crypto.com.':a.k==='XAU'?'Ouro à vista do Twelve Data, com a Crypto.com entre as consultas. Hoje: '+cota().n+' consultas neste aparelho.':'Histórico do Twelve Data, preço ao vivo da Crypto.com. Hoje: '+cota().n+' consultas neste aparelho.'}
+    :a.sem?'Twelve Data não respondeu ainda. Por enquanto, uso Binance e Crypto.com.':a.k==='XAU'?'Ouro à vista do Twelve Data, com a Crypto.com entre as consultas. Hoje: '+cota().n+' consultas neste aparelho.':'Histórico do Twelve Data, preço ao vivo da Crypto.com. Hoje: '+cota().n+' consultas neste aparelho.')}
 function panels(){
   const a=cur(),v=a.v;drawFonte(a);
   $('pairs').innerHTML=Object.values(ativos()).map(z=>{const s=z.bars?.slice(-30).map(b=>b.c)||[],lo=Math.min(...s),hi=Math.max(...s);
@@ -516,7 +541,7 @@ function panels(){
   $('cState').hidden=a.k==='XAU'&&E.goldClosed(Date.now());$('cState').textContent=a.k==='XAU'&&E.goldClosed(Date.now())?'mercado fechado':v.action==='ENTRAR'?'entrada ao vivo':'procurando entrada';
   if(pro()){ferr2(a);$('ohlc').textContent='';const r=Date.now()-864e5,b0=a.bars.find(b=>b.t>=(a.step>=864e5?L.t:r))||a.bars[0],d=a.price-b0.o;
     $('cVar').textContent=(d>=0?'+':'−')+fmt(Math.abs(d))+' ('+(d>=0?'+':'−')+fmt(Math.abs(d/b0.o*100))+'%) 24 h';$('cVar').className='num '+(d>=0?'up':'dn');
-    $('cFonte').textContent=a.k==='BTC'?'Crypto.com':a.sem||a.src==='BN'?'futuro de ouro':a.fonte===TD?'à vista, Twelve Data':'futuro ajustado ao à vista';if(aoVivo(a.k))$('cFonte').textContent+=' · tempo real'}else $('ohlc').textContent=`A ${px(L.o)}  M ${px(L.h)}  m ${px(L.l)}`;
+    $('cFonte').textContent=a.mt?(mt(a.k).corr||'sua corretora')+', do seu MetaTrader':a.k==='BTC'?'Crypto.com':a.sem||a.src==='BN'?'futuro de ouro':a.fonte===TD?'à vista, Twelve Data':'futuro ajustado ao à vista';if(aoVivo(a.k))$('cFonte').textContent+=' · tempo real'}else $('ohlc').textContent=`A ${px(L.o)}  M ${px(L.h)}  m ${px(L.l)}`;
   
   const M=soma(a,mes()),ini=curve(a)[0].t,nomeMes=($('pfRange').textContent=tfn()+' · '+dm(ini)+' a '+dm(Date.now()),new Date().toLocaleDateString('pt-BR',{month:'long'}));
   $('pdm').innerHTML=[['Hoje',soma(a,hoje())],['Mês de '+nomeMes+(ini>mes()?' (desde '+dm(ini)+')':''),M]].map(([t,z])=>`<div><span>${t}</span><b class="${!z.n?'':z.r>=0?'up':'dn'}">${z.n?sg(z.r):usd(0)}</b><small>${z.n?`Com lucro (${z.tp}) <i class="up">${sg(z.g)}</i><br>Com perda (${z.sl}) <i class="dn">${usd(z.p)}</i>`:'Nenhuma operação fechada'}</small></div>`).join('');
@@ -605,7 +630,7 @@ async function analyze(){
   const card=(t,m)=>{$('card').hidden=false;$('card').innerHTML=`<b class="amb">${esc(t)}</b>${esc(m)}`};
   try{
     card('ANALISANDO','Buscando preço atual');log('CHIEF','Análise de '+a.k);
-    try{if(a.k==='BTC'){await candBTC(a);await tickBTC(a)}else if(Date.now()-a.at>2e4)await tickXAU(a);a.stale=false}
+    try{if(a.mt){if(a.k==='BTC')await tickBTC(a).catch(()=>{})}else if(a.k==='BTC'){await candBTC(a);await tickBTC(a)}else if(Date.now()-a.at>2e4)await tickXAU(a);a.stale=false}
     catch(e){a.err=e.message;S.busy=false;card('SEM PREÇO ATUAL',e.message);verdictMsg('Análise cancelada','Não consegui o preço atual, então não vou dar entrada. '+e.message);$('go').disabled=false;log('RISK','Sem preço atual');setTimeout(()=>$('card').hidden=true,5000);return}
     compute(a);const rs=readings(a);
     for(let i=0;i<rs.length;i++){if(S.sel!==a.k)break;card('ANALISANDO',(i+1)+' de '+rs.length);log(rs[i][0],rs[i][1]);await Promise.race([visit(rs[i],700),wait(1500)])}
@@ -626,7 +651,9 @@ function loop(){
   const n=Date.now();$('clock').textContent=new Date().toLocaleTimeString('pt-BR');
   drawSom();drawMercado();drawBusca();drawAlarme();if(AL.l.length&&!AL.no)toca();
   if(!mcp)return;
-  for(const a of Object.values(ativos())){if(a.run)continue;const b=a.k==='BTC',on=a.k===S.sel;
+  for(const a of Object.values(ativos())){const b=a.k==='BTC',on=a.k===S.sel;
+    if(usaMt(a)){if(b&&on&&!document.hidden&&n-(a.lv||0)>5e3){a.lv=n;tickBTC(a).catch(()=>{})}continue}
+    if(a.run)continue;
     // vela nova: busca logo depois do fechamento, mesmo sem o ativo selecionado; com sinal ativo, o preço vem mais rápido
     const ini=a.bars?abre(a,n):0,fase=n-ini,ja=a.v?.action==='ENTRAR',virou=fase<18e4&&fase>3e3,nova=virou&&fase>1e4&&!b&&a.bars&&a.bars.at(-1).t<ini&&!E.goldClosed(n)&&(on||a.step>=3e5);
     if(!a.v&&!on&&n-S.troca<15e3)continue; // primeiro o ativo escolhido, para poupar consultas
@@ -665,12 +692,12 @@ $('fonB').onclick=e=>{const b=e.target.closest('button');if(!b||S.busy||b.datase
 function trocaTf(f,foco){if(S.busy||!TFS[f])return false;if(f===S.tf)return true;S.tf=f;S.troca=Date.now();store.set('tf',S.tf);
   for(const a of Object.values(ativos()))if(!a.run){a.v=a.an=a.zs=a.zt=null;a.try=a.cand=0}
   $('card').hidden=$('shield').hidden=true;log('CHIEF','Tempo '+tfn());if(!cur().v)verdictMsg('Carregando '+tfn(),'Buscando as velas reais deste tempo.');$('pdm').innerHTML=$('kp').innerHTML=$('tab').innerHTML='';$('cPrice').textContent='—';$('cVar').textContent=$('cFonte').textContent='';$('ohlc').textContent='';
-  replayEq();panels();tabs();drawMercado();if(foco)$('tfs').querySelector(`[data-f="${S.tf}"]`).focus();loop();return true}
+  robo?.jaLe();replayEq();panels();tabs();drawMercado();if(foco)$('tfs').querySelector(`[data-f="${S.tf}"]`).focus();loop();return true}
 $('tfs').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.f!==S.tf&&trocaTf(b.dataset.f,true))robo?.mudouTempo()};
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.tab=b.dataset.t;store.set('tab',S.tab);tabs();$('tabs').querySelector(`[data-t=${S.tab}]`).focus()};
 $('tab').addEventListener('change',e=>{const x=+e.target.value;if(e.target.id==='iB'&&x>=1)S.bank=x;if(e.target.id==='iR'&&x>0)S.risk=Math.min(5,Math.max(.1,x));e.target.value=e.target.id==='iB'?S.bank:S.risk;store.set('bank',S.bank);store.set('risk',S.risk);panels()});
 panels();tabs();drawMercado();replayEq();requestAnimationFrame(frame);setInterval(loop,1000);setTimeout(idle,1500);
-robo=Robo({$,mcp:()=>mcp,store,esc,fmt,px,toast,log,dm,hm,som:()=>tocaZona(true),tempo:()=>S.tf,trocaTf});
+robo=Robo({$,mcp:()=>mcp,store,esc,fmt,px,toast,log,dm,hm,som:()=>tocaZona(true),tempo:()=>S.tf,trocaTf,pedeVelas,velas:velasMt});
 (async()=>{mcp=await window.claude?.use?.('mcp')??null;
   if(!mcp){for(const a of Object.values(ativos()))a.err='Esta visualização não tem acesso aos conectores';panels();return}
   loop();const w=setInterval(()=>{if(cur().v){clearInterval(w);replayEq();log('SCOUT','Preços reais conectados')}},300)})();
