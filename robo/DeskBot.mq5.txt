@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
 //| Desk Bot - robô para MetaTrader 5                                |
-//| Mesma regra do app: rompeu a resistência compra, não rompeu vende|
-//| rompeu o suporte vende, não rompeu compra. Canal de 20 velas.    |
+//| Mesma regra do app: canal de 20 velas. Rompeu a favor da         |
+//| tendência, segue; contra a tendência, entra na volta.            |
 //| Quem liga e ajusta é o app. Conta real só se você liberar nele.  |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.70"
+#property version   "2.80"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -19,7 +19,7 @@ input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pe
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 
 #define CANAL   20           // velas do canal de resistência e suporte
-#define VERSAO  "2.7"
+#define VERSAO  "2.8"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -38,6 +38,7 @@ struct Motor
    double   l[];
    double   c[];
    double   atr[];
+   int      tend;     // 1 alta, -1 baixa: média de 50 contra a de 200 na última vela fechada
   };
 
 void Rma(const double &a[],const int n,const int p,double &r[])
@@ -63,6 +64,14 @@ void Indicadores(Motor &m)
          x[i]=MathMax(x[i],MathMax(MathAbs(m.h[i]-m.c[i-1]),MathAbs(m.l[i]-m.c[i-1])));
      }
    Rma(x,n,14,m.atr);
+   double a=m.c[0];
+   double b=m.c[0];
+   for(int i=1;i<n-1;i++)
+     {
+      a+=(m.c[i]-a)*2.0/51.0;
+      b+=(m.c[i]-b)*2.0/201.0;
+     }
+   m.tend=a>=b ? 1 : -1;
   }
 
 // Resistência e suporte: máxima e mínima das 20 velas fechadas antes da atual
@@ -95,7 +104,7 @@ int Rompe(const Motor &m,const double preco)
       return(-1);
    return(0);
   }
-// Não rompeu: a última vela fechada chegou à resistência ou ao suporte e fechou de volta dentro do canal. Entra contra o lado testado.
+// Não rompeu: a última vela fechada tocou a resistência ou o suporte sem passar. Entra contra o lado tocado.
 int NaoRompeu(const Motor &m)
   {
    int k=m.n-2;
@@ -110,8 +119,8 @@ int NaoRompeu(const Motor &m)
      }
    if(m.c[k]>a || m.c[k]<b)
       return(0);
-   bool cima=m.h[k]>=a;
-   bool baixo=m.l[k]<=b;
+   bool cima=MathAbs(m.h[k]-a)<0.0000001;
+   bool baixo=MathAbs(m.l[k]-b)<0.0000001;
    if(cima==baixo)
       return(0);
    return(cima ? -1 : 1);
@@ -126,7 +135,7 @@ struct Config
    bool     btc;
    int      tempo;
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
-   bool     contra;   // entra contra quando o preço testa o canal e não rompe
+   bool     contra;   // decide se o rompimento continua ou volta; desligado, segue sempre
    double   risco;
    int      maxops;
    double   maxperda;
@@ -458,7 +467,16 @@ int TemPosicao(const string s)
    return(r);
   }
 
-// Entrar contra vale em qualquer tempo, nos primeiros segundos da vela seguinte
+// Lado da entrada: rompeu a favor da tendência, deve continuar; contra a tendência, deve voltar
+int Decide(const int x,const double preco)
+  {
+   int d=Rompe(mo[x],preco);
+   if(cfg.contra && d!=0 && d!=mo[x].tend)
+      return(-d);
+   return(d);
+  }
+
+// Entrar contra quando não rompeu vale em qualquer tempo, nos primeiros segundos da vela seguinte
 bool Contra(const int x)
   {
    if(!cfg.contra)
@@ -501,7 +519,7 @@ void Cuida(const int x)
         }
       if(!Calcula(x,tempo))
          continue;
-      int lado=Rompe(mo[x],SymbolInfoDouble(s,SYMBOL_BID));
+      int lado=Decide(x,SymbolInfoDouble(s,SYMBOL_BID));
       if(lado==-d)
         {
          if(!Fecha(t,0.0,"DeskBot rompimento",f))
@@ -656,7 +674,7 @@ void Procura(const int x,const string trava)
       at[x].motivo="sem cotação";
       return;
      }
-   int d=Rompe(mo[x],q.bid);
+   int d=Decide(x,q.bid);
    bool contra=false;
    if(d==0 && Contra(x))
      {
@@ -784,7 +802,7 @@ string TextoEstado(const string trava)
       if(virgula)
          r+=",";
       virgula=true;
-      r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"lado\":"+I(at[x].lado)+(mo[x].n>CANAL+2 ? ",\"res\":"+N(Resistencia(mo[x]),(int)SymbolInfoInteger(at[x].s,SYMBOL_DIGITS))+",\"sup\":"+N(Suporte(mo[x]),(int)SymbolInfoInteger(at[x].s,SYMBOL_DIGITS)) : "")+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
+      r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"lado\":"+I(at[x].lado)+(mo[x].n>CANAL+2 ? ",\"res\":"+N(Resistencia(mo[x]),(int)SymbolInfoInteger(at[x].s,SYMBOL_DIGITS))+",\"sup\":"+N(Suporte(mo[x]),(int)SymbolInfoInteger(at[x].s,SYMBOL_DIGITS))+",\"tend\":"+I(mo[x].tend) : "")+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
       r+=",\"rm\":"+N(RiscoMinimo(x),3)+",\"vm\":"+N(at[x].s=="" ? 0.0 : SymbolInfoDouble(at[x].s,SYMBOL_VOLUME_MIN),3)+"}";
      }
    r+="],\"pos\":[";
@@ -826,7 +844,7 @@ string Motivo(const ulong d,const double lucro,const int tam)
       return("Stop");
      }
    if(StringFind(c,"rompimento")>=0)
-      return("Rompeu o outro lado");
+      return("Sinal contrário");
    if(StringFind(c,"contra")>=0)
       return("Não rompeu, inverteu");
    if(StringFind(c,"momento")>=0)
