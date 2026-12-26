@@ -31,8 +31,10 @@ begin
   if not found or r.token_hash is distinct from encode(sha256(convert_to(coalesce(p_token,''),'UTF8')),'hex') then
     raise exception 'token recusado' using errcode='42501';
   end if;
-  esp := r.inst is not null and r.inst<>p_inst and r.inst_visto > now()-case when r.inst='nuvem' then interval '200 seconds' else interval '40 seconds' end;
+  esp := coalesce(r.inst is not null and r.inst<>p_inst and r.inst_visto > now()-case when r.inst='nuvem' then interval '200 seconds' else interval '40 seconds' end, false);
   if not esp then
+    -- outra conta ou corretora: as velas guardadas não servem mais
+    if r.estado is not null and (r.estado->>'corretora',r.estado->>'conta') is distinct from (p_estado->>'corretora',p_estado->>'conta') then delete from public.desk_mt; end if;
     update public.desk_robo set estado=p_estado-'velas', visto=now(), inst=p_inst, inst_visto=now() where id=1;
     insert into public.desk_ops(id,d,fechada) select x->>'id', x, (x->>'fe')::bigint from jsonb_array_elements(coalesce(p_ops,'[]')) x on conflict(id) do update set d=excluded.d, fechada=excluded.fechada;
     perform public.desk_guarda(p_estado->'velas');
@@ -40,6 +42,9 @@ begin
   end if;
   s := 'cfg;espera='||case when esp then '1' else '0' end;
   for c in select key, value from jsonb_each_text(r.cfg) loop s := s||';'||c.key||'='||translate(c.value,'|;="\',''); end loop;
+  if not esp and p_estado->>'vq'='1' then
+    for c in select k, m, max(t) as t from public.desk_mt group by k, m having count(*)>=950 loop s := s||'|vel;'||c.k||';'||c.m||';'||c.t; end loop;
+  end if;
   if not esp then
     for c in select id, cmd, arg from public.desk_cmd where feito is null and criado > now()-interval '2 minutes' order by id loop s := s||'|cmd;'||c.id||';'||c.cmd||';'||c.arg; end loop;
   end if;
