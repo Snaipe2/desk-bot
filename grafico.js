@@ -196,13 +196,13 @@ function pinta(a,now,preco){
       const f=!x.open&&b[dp[x.j]];if(f)M.push({time:T(f),position:x.d>0?'aboveBar':'belowBar',shape:'circle',size:.6,color:x.R>0?UP:DN,text:(x.R>0?'+':'')+op.fmt(x.R)+'R'})}
     marc.setMarkers(M.sort((x,y)=>x.time-y.time))}
   const mt=op.mt5(a),mk=k+mt.join();if(mk!==mtK){mtK=mk;mtL.forEach(l=>{try{vela.removePriceLine(l)}catch{}});mtL=mt.map(([t,p,c])=>vela.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:LC.LineStyle.LargeDashed,axisLabelVisible:true,title:t}))}
-  const vivo=a.v.action==='ENTRAR',pl=op.mostra(a)&&(on.niv||vivo)?a.v.plan:null,z=a.an?.zonas,pk=[k,pl&&[pl.e,pl.sl,pl.tp1,pl.tp2,pl.cond,vivo],on.zonas&&z&&Object.values(z).map(x=>x&&[x.de,x.ate]),n].join('|');
+  const vivo=a.v.action==='ENTRAR',pl=op.mostra(a)&&(on.niv||vivo)?a.v.plan:null,z=a.an?.zonas,pk=[k,pl&&[pl.e,pl.sl,pl.prot,pl.cond,vivo],on.zonas&&z&&Object.values(z).map(x=>x&&[x.de,x.ate]),n].join('|');
   if(pk!==plano){plano=pk;linhas.forEach(l=>vela.removePriceLine(l));linhas=[];caixas=[];niveis=[];
     if(on.zonas&&z)for(const x of Object.values(z))if(x)caixas.push({de:x.de,ate:x.ate,t:x.t,cor:x.s>0?'#0899811f':'#f236451f',nome:x.s>0?'Compradores':'Vendedores',tinta:x.s>0?'#42bda8':'#f7737f'});
     // só um sinal de verdade força a escala; os níveis de referência não achatam as velas
-    if(pl){if(!pl.cond)niveis=[pl.sl,pl.tp2];const st=pl.cond?LC.LineStyle.Dotted:LC.LineStyle.Solid;
-      for(const[t,p,c]of[...(pl.cond?[]:[[vivo?'A MERCADO':'ENTRADA',pl.e,'#eef1f4']]),['STOP',pl.sl,DN],['SAÍDA 1 · 50%',pl.tp1,UP],['SAÍDA 2',pl.tp2,UP]])linhas.push(vela.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:st,axisLabelVisible:true,title:t}));
-      if(vivo)caixas.push({i:m-1,de:pl.e,ate:pl.tp2,cor:'#0899812e'},{i:m-1,de:pl.sl,ate:pl.e,cor:'#f236452e'})}
+    if(pl){if(!pl.cond)niveis=[pl.sl,pl.prot];const st=pl.cond?LC.LineStyle.Dotted:LC.LineStyle.Solid;
+      for(const[t,p,c]of[...(pl.cond?[]:[[vivo?'A MERCADO':'ENTRADA',pl.e,'#eef1f4']]),['STOP',pl.sl,DN],['PROTEGER O LUCRO',pl.prot,UP]])linhas.push(vela.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:st,axisLabelVisible:true,title:t}));
+      if(vivo)caixas.push({i:m-1,de:pl.e,ate:pl.prot,cor:'#0899812e'},{i:m-1,de:pl.sl,ate:pl.e,cor:'#f236452e'})}
     ch.applyOptions({});redesenha()}
 }
 const agora=()=>{ch.timeScale().applyOptions({barSpacing:EB(),rightOffset:pequeno()?4:8});ch.timeScale().scrollToRealTime();ch.priceScale('right').applyOptions({autoScale:true})};
