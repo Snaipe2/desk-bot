@@ -168,8 +168,8 @@ function poe(a,p,t){const L=a.bars.at(-1),s=abre(a,t);if(t<L.t||s-L.t>a.step)ret
   a.price=p;a.at=Date.now();a.err='';if(s>L.t){a.bars.push({t:s,o:p,h:p,l:p,c:p,v:0});return true}
   L.c=p;L.h=Math.max(L.h,p);L.l=Math.min(L.l,p);return false}
 // o desenho segue o preço a cada quadro; a análise é refeita no máximo uma vez por segundo, ou na hora se abriu vela
-// um rompimento aparece na hora; o último preço nunca fica sem análise
-function analisaVivo(a,nova){const n=Date.now();if(!a.v)return;const d=E.rompe(a.v.canal,a.price),urge=nova||d&&d!==a.rd;a.rd=d;
+// o último preço nunca fica sem análise
+function analisaVivo(a,nova){const n=Date.now();if(!a.v)return;const urge=nova;
   if(a.run||!urge&&n-(a.cv||0)<1e3){a.cvT??=setTimeout(()=>{a.cvT=null;if(a.v)analisaVivo(a,false)},1050);return}
   a.cv=n;compute(a);if(urge&&!S.busy&&a===cur())panels()}
 function chegou(k,l){const a=ativos()[k],u=VIVO[k]?.t||0,h=Date.now();l=l.filter(x=>x.t>=u);if(!l.length)return;
@@ -356,7 +356,7 @@ function abreAlarme(){toca();navigator.vibrate?.([600,200,600]);clearInterval(AL
 function drawAlarme(){if(!AL.l.length)return;
   const h=AL.l.map(x=>{if(x.teste)return'<div class="ai"><b>Teste do alarme</b><p>É assim que vai tocar quando aparecer uma entrada. Aumente o volume do aparelho se estiver baixo.</p></div>';
     const v=x.a.v,vale=v?.action==='ENTRAR'&&chave(x.a)===x.id;if(vale)x.p=v.plan;const p=x.p;
-    return`<div class="ai"><b class="${x.d>0?'up':'dn'}">${esc(C[x.a.k].name)} ${x.a.tf} · ${x.d>0?'COMPRA':'VENDA'} A MERCADO</b>`+(vale?dl([['Entrada',fmt(p.e)],['Stop',fmt(p.sl),'dn'],['Proteger o lucro em',fmt(p.prot),'up']])+`<p>Avisou às ${hm(x.h)}. Vale até a vela fechar, ${hm(p.ate)}.</p>`:`<p class="amb">Avisou às ${hm(x.h)}, mas não entre mais: o preço ou o horário já passou.</p>`)+'</div>'}).join('');
+    return`<div class="ai"><b class="${x.d>0?'up':'dn'}">${esc(C[x.a.k].name)} ${x.a.tf} · ${x.d>0?'COMPRA':'VENDA'} A MERCADO</b>`+(vale?dl([['Entrada',fmt(p.e)],['Stop',fmt(p.sl),'dn'],['Alvo',fmt(p.tp),'up']])+`<p>Avisou às ${hm(x.h)}. Vale até a vela fechar, ${hm(p.ate)}.</p>`:`<p class="amb">Avisou às ${hm(x.h)}, mas não entre mais: o preço ou o horário já passou.</p>`)+'</div>'}).join('');
   if(AL.h!==h)$('alL').innerHTML=AL.h=h;
   $('alT').textContent=AL.l[0].teste?'Teste':'Entrada encontrada';$('alS').textContent=AL.no&&somOn()?'':'O navegador bloqueou o som. Toque nesta tela para ouvir.'}
 function paraAlarme(){try{AL.no?.stop()}catch(e){}AL.no=null;clearInterval(AL.vib);navigator.vibrate?.(0);
@@ -390,8 +390,10 @@ function vigiaZona(a){const n=Date.now(),v=a.v,L=a.bars.at(-1),p=a.price;
   a.zs={n,t:L.t,l:L.l,h:L.h,z:at}}
 
 /* ---------- painel da busca contínua ---------- */
-// canal em texto: quanto falta para cada lado
-const canTxt=v=>'Resistência '+px(v.canal.mx)+', suporte '+px(v.canal.mn),nl=d=>d>0?'compra':'venda',tdTxt=v=>'Tendência de '+(v.tend>0?'alta':'baixa'),faltaTxt=v=>v.price>v.canal.mx?'Acima da resistência'+(v.conf?', falta a vela fechar':''):v.price<v.canal.mn?'Abaixo do suporte'+(v.conf?', falta a vela fechar':''):'Falta subir '+px(v.canal.mx-v.price)+' para '+nl(v.cima)+' ou cair '+px(v.price-v.canal.mn)+' para '+nl(v.baixo);
+// os níveis em texto e o que falta para uma entrada
+const mini=t=>t[0].toLowerCase()+t.slice(1),canTxt=v=>'VWAP '+px(v.niv.vwap)+', POC '+px(v.niv.poc)+', VAH '+px(v.niv.vah)+', VAL '+px(v.niv.val),nl=d=>d>0?'compra':'venda',onde=v=>v.price>v.niv.vah?'Preço acima da VAH':v.price<v.niv.val?'Preço abaixo da VAL':'Preço dentro da área de valor',
+  porque=(d,tipo)=>tipo==='tend'?'A vela tocou a VWAP e fechou '+(d>0?'acima da VAH':'abaixo da VAL')+', com volume acima da média':'A vela furou a '+(d>0?'VAL':'VAH')+' e fechou de volta, com volume acima da média',
+  faltaTxt=v=>v.semVol?'Esta fonte não informa o volume, e a regra precisa dele. Conecte o robô para usar as velas da corretora':v.recusa?'Sinal recusado: '+v.recusa:onde(v)+', esperando a vela fechar com um sinal';
 const dur=s=>{s=Math.max(0,Math.round(s));const h=s/3600|0,m=(s%3600)/60|0;return h?h+' h '+m+' min':m?m+' min '+String(s%60).padStart(2,'0')+' s':s+' s'};
 function busca(a,n){const fech=a.k==='XAU'&&E.goldClosed(n),v=a.v;
   if(!v)return a.err?['dn','Sem dados: '+a.err]:['amb','Carregando o histórico'];
@@ -410,12 +412,12 @@ function drawBusca(){const n=Date.now(),l=Object.values(ativos()),r=l.map(a=>[a,
 /* ---------- cálculo ---------- */
 function compute(a){
   if(!a.bars||a.bars.length<900)return;
-  const prev=a.v;a.v=E.verdict(a.bars,a.k,Date.now(),a.price,Date.now()-a.at,a.step,velasRuins(a),robo?.modo()??1,robo?.conf()??true);
+  const prev=a.v;a.v=E.verdict(a.bars,a.k,Date.now(),a.price,Date.now()-a.at,a.step,velasRuins(a));
   if(a.step>=864e5)for(const x of a.v.bat)x.t+=432e5; // conta no dia da vela
   if(a.tf===S.tf&&a.v.action==='ENTRAR')alarmar(a);
   if(a.tf===S.tf)vigiaZona(a);
   if(!S.busy&&a.tf===S.tf){S.shown[a.k]=true;const nm=C[a.k].name+' '+a.tf,z=a.v.plan;
-    if(a.v.action==='ENTRAR'&&!(prev?.action==='ENTRAR'&&prev.plan.d===z.d)){aviso(nm+(z.d>0?' COMPRA':' VENDA'),'a mercado '+fmt(z.e),z.d>0?'up':'dn','Entre agora · stop '+fmt(z.sl)+' · proteger o lucro em '+fmt(z.prot));log('SNIPER',a.k+' entrada liberada')}
+    if(a.v.action==='ENTRAR'&&!(prev?.action==='ENTRAR'&&prev.plan.d===z.d)){aviso(nm+(z.d>0?' COMPRA':' VENDA'),'a mercado '+fmt(z.e),z.d>0?'up':'dn','Entre agora · stop '+fmt(z.sl)+' · alvo '+fmt(z.tp));log('SNIPER',a.k+' entrada liberada')}
     const vistos=new Set(prev?.bat.map(x=>x.T.t+x.tipo));
     if(prev)for(const x of a.v.bat)if(!vistos.has(x.T.t+x.tipo)&&x.t>=Date.now()-2*a.step){const g=valor(x),sl=x.tipo==='sl',nome=nm+' '+(x.T.d>0?'compra':'venda')+' '+das(x.T.t);
       aviso(nome,x.T.why.toLowerCase(),sl?'dn':'up',sg(g)+' somado ao dia');log(sl?'RISK':'EXIT',a.k+' '+x.T.why.toLowerCase()+' '+sg(g))}}
@@ -431,11 +433,11 @@ const view={lo:0,hi:0,p:0};let geo=null;
 // Gráfico profissional; se a biblioteca não carregar, vale o desenho simples abaixo
 let robo=null;const G=typeof Grafico==='undefined'?null:Grafico;
 // menus do gráfico: indicadores e ajustes, cada um com sua explicação curta
-const IND=[['mm','Médias 21, 50 e 200'],['bb','Bandas de Bollinger'],['vwap','VWAP do dia'],['vol','Volume'],['rsi','RSI'],['macd','MACD'],['atr','ATR (volatilidade)'],['ses','Sessões: Ásia, Londres e Nova York']],APP=[['can','Lógica: suporte e resistência'],['zonas','Zonas de reação'],['niv','Stop e proteção de referência'],['ops','Entradas da regra e do robô']],AJ=[['dias','Separar os dias'],['mxmn','Máxima e mínima da tela'],['ima','Ímã nos desenhos'],['ag','Agentes passeando no gráfico']],ESC=[['normal','Normal'],['log','Logarítmica'],['pct','Porcentagem']],CORES=['#2962ff','#f3b04b','#089981','#f23645','#e040fb','#d1d4dc'];
+const IND=[['mm','Médias 21, 50 e 200'],['bb','Bandas de Bollinger'],['vwap','VWAP do dia'],['vol','Volume'],['rsi','RSI'],['macd','MACD'],['atr','ATR (volatilidade)'],['ses','Sessões: Ásia, Londres e Nova York']],APP=[['can','Lógica: VWAP, POC, VAH e VAL'],['zonas','Zonas de reação'],['niv','Stop e alvo de referência'],['ops','Entradas da regra e do robô']],AJ=[['dias','Separar os dias'],['mxmn','Máxima e mínima da tela'],['ima','Ímã nos desenhos'],['ag','Agentes passeando no gráfico']],ESC=[['normal','Normal'],['log','Logarítmica'],['pct','Porcentagem']],CORES=['#2962ff','#f3b04b','#089981','#f23645','#e040fb','#d1d4dc'];
 let menu='';const ICO={'mt5':'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z','velas': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'vazias': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'barras': 'M8 4v16M4 8h4M8 16h4M17 6v12M14 10h3M17 14h3', 'heikin': 'M6 5v14M4 8h4v8H4zM12 3v14M10 6h4v8h-4zM18 6v14M16 9h4v8h-4z', 'linha': 'M3 17l6-7 4 4 8-9', 'area': 'M3 17l6-7 4 4 8-9v15H3z'},svg=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 // barra de desenho: aberta no computador, fechada no celular para o gráfico ocupar a tela toda
 let lapis=store.get('lapis',innerWidth>=700);
-if(G)try{$('chart').hidden=true;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=false;G.abre($('pro'),{mt5:a=>[...(a.v&&G.estado().can?[[pequena()?'R':'Resistência',a.v.canal.mx,'#ff9f43'],[pequena()?'S':'Suporte',a.v.canal.mn,'#4da3ff']]:[]),...(robo?.linhas(a)||[])],fmt,fechado:E.goldClosed,nome:a=>C[a.k].name+', '+a.tf,mudou:()=>desenhos(),feitas:a=>robo?.feitas(a)||[],lerD:k=>{const l=store.get('des.'+k,[]);return Array.isArray(l)?l:[]},gravarD:(k,l)=>store.set('des.'+k,l),mostra:a=>S.shown[a.k],legenda:()=>legenda(),ler:()=>store.get('graf',{}),gravar:v=>store.set('graf',v)});ferr()}
+if(G)try{$('chart').hidden=true;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=false;G.abre($('pro'),{mt5:a=>[...(a.v&&G.estado().can?[['VAH',a.v.niv.vah,'#4da3ff'],['POC',a.v.niv.poc,'#ff9f43'],['VWAP',a.v.niv.vwap,'#e8ecf1'],['VAL',a.v.niv.val,'#4da3ff']]:[]),...(robo?.linhas(a)||[])],fmt,fechado:E.goldClosed,nome:a=>C[a.k].name+', '+a.tf,mudou:()=>desenhos(),feitas:a=>robo?.feitas(a)||[],lerD:k=>{const l=store.get('des.'+k,[]);return Array.isArray(l)?l:[]},gravarD:(k,l)=>store.set('des.'+k,l),mostra:a=>S.shown[a.k],legenda:()=>legenda(),ler:()=>store.get('graf',{}),gravar:v=>store.set('graf',v)});ferr()}
 catch(e){G.falhou=true;$('chart').hidden=false;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=true}
 const pro=()=>G&&!G.falhou;
 function ferr(){const on=G.estado(),mudo=k=>k==='vwap'&&(cur().k==='XAU'&&!cur().mt||S.tf==='1D');
@@ -463,8 +465,8 @@ function legenda(){const a=cur(),v=a.v;if(!v||!pro())return;const i=G.hover??a.b
 const pequena=()=>$('cv').clientWidth<500;
 // a lógica da entrada, escrita acima do gráfico e desenhada nele
 function logica(a){const el=$('logica'),v=a.v,on=G.estado(),vis=!!v&&(on.can||on.ops);el.hidden=!vis;if(!vis)return;const b=(d,t)=>`<b class="${d>0?'up':'dn'}">${t}</b>`,
-  se=(cor,nome,nv,d)=>`<span><i style="--c:${cor}"></i>${nome} ${px(nv)}: `+(v.volta?`rompeu, ${b(d,nl(d))}`:`${v.conf?'fechou '+(d>0?'acima':'abaixo'):'rompeu'} ${b(d,nl(d))}${v.contra?(v.conf?', tocou e voltou ':', não rompeu ')+b(-d,nl(-d)):''}`)+'</span>',
-  h=(v.volta?`<span>${b(v.tend,tdTxt(v))}</span>`:'')+se('#ff9f43','Resistência',v.canal.mx,v.cima)+se('#4da3ff','Suporte',v.canal.mn,v.baixo)+(v.volta?'':(v.conf?'<span>Só entra depois que a vela fecha</span>':'')+'<span>Tocou o outro lado: fecha</span>')+(on.ops?'<span class="mut">Setas: entradas da regra na simulação</span>'+(a.mt?'<span class="mut"><i class="q" style="--c:#ffd54a"></i>Robô na sua conta</span>':''):'');
+  n=(cor,nome,nv)=>`<span><i style="--c:${cor}"></i>${nome} ${px(nv)}</span>`,L=v.niv,
+  h=n('#4da3ff','VAH',L.vah)+n('#ff9f43','POC',L.poc)+n('#e8ecf1','VWAP',L.vwap)+n('#4da3ff','VAL',L.val)+`<span>${b(1,'compra')}: tocou a VWAP e fechou acima da VAH, ou furou a VAL e voltou</span><span>${b(-1,'venda')}: tocou a VWAP e fechou abaixo da VAL, ou furou a VAH e voltou</span><span>Só com volume acima da média</span>`+(on.ops&&!pequena()?'<span class="mut">Setas: entradas da regra na simulação</span>'+(a.mt?'<span class="mut"><i class="q" style="--c:#ffd54a"></i>Robô na sua conta</span>':''):'');
   if(logica.h!==h)el.innerHTML=logica.h=h}
 function drawPro(now){const a=cur();geo=null;logica(a);$('vazio').hidden=!!a.v;
   if(!a.v){$('vazio').textContent=a.err?'Sem dados deste ativo':'Carregando velas…';$('pro').style.visibility='hidden';$('leg').textContent=legenda.h='';$('subs').textContent=legenda.s='';$('conta').hidden=true;return}
@@ -497,7 +499,7 @@ function drawChart(now){
   if(!a.v){g.fillStyle='#9aa3ad';g.textAlign='center';g.fillText(a.err?'Sem dados deste ativo':'Carregando velas…',w/2,h/2);g.textAlign='left';return}
   const N=50,b=a.bars.slice(-N),off=a.bars.length-b.length,q=a.v.q,pr=70,W=w-pr,x=i=>8+(i+.5)*(W-22)/N,H=h-24,VH=44,top=14;
   const pl=a.v.plan,show=S.shown[a.k];let lo=Math.min(...b.map(z=>z.l)),hi=Math.max(...b.map(z=>z.h));
-  if(show&&pl)for(const p of[pl.sl,pl.prot,pl.e]){lo=Math.min(lo,p);hi=Math.max(hi,p)}
+  if(show&&pl)for(const p of[pl.sl,pl.tp,pl.e]){lo=Math.min(lo,p);hi=Math.max(hi,p)}
   const pad=(hi-lo)*.06;lo-=pad;hi+=pad;
   if(!view.hi||view.k!==a.k+a.tf||calm){view.lo=lo;view.hi=hi;view.p=a.price;view.k=a.k+a.tf}
   view.lo+=(lo-view.lo)*.12;view.hi+=(hi-view.hi)*.12;view.p+=(a.price-view.p)*.15;
@@ -512,7 +514,7 @@ function drawChart(now){
   g.fillText(a.k==="BTC"?"volume":"amplitude",4,h-6);
   g.setLineDash([4,4]);g.lineWidth=1;
   if(show&&pl){const cl={E:'#eef1f4',S:'#f0637c',T:'#4fd6a5'};
-    for(const[t,p,c]of[[pl.cond?'PREÇO':a.v.action==='ENTRAR'?'A MERCADO':'ENTRADA',pl.e,cl.E],['STOP',pl.sl,cl.S],['PROTEGER O LUCRO',pl.prot,cl.T]]){const Y=y(p);g.strokeStyle=c;g.beginPath();g.moveTo(0,Y);g.lineTo(W,Y);g.stroke();
+    for(const[t,p,c]of[[pl.cond?'PREÇO':a.v.action==='ENTRAR'?'A MERCADO':'ENTRADA',pl.e,cl.E],['STOP',pl.sl,cl.S],['ALVO',pl.tp,cl.T]]){const Y=y(p);g.strokeStyle=c;g.beginPath();g.moveTo(0,Y);g.lineTo(W,Y);g.stroke();
       const s=t+' '+px(p),tw=g.measureText(s).width;g.fillStyle='#14171bee';g.fillRect(4,Y-9,tw+10,18);g.fillStyle=c;g.fillText(s,9,Y+4)}}
   const Y=y(view.p),L=b.at(-1).c>=b.at(-1).o?'#4fd6a5':'#f0637c';g.strokeStyle='#ffffff66';g.beginPath();g.moveTo(0,Y);g.lineTo(W,Y);g.stroke();g.setLineDash([]);
   g.fillStyle='#14171b';g.strokeStyle=L;g.beginPath();g.roundRect(W+1,Y-10,pr-3,20,4);g.fill();g.stroke();g.fillStyle=L;g.fillText(fmt(view.p,a.price>9999?1:2),W+5,Y+4);
@@ -573,7 +575,7 @@ function panels(){
     $('trades').innerHTML=`<tr><th>${a.step>=72e5?'Data':'Hora'}</th><th>Fecho</th></tr>`+a.bars.slice(-10).reverse().map(z=>`<tr><td>${a.step===72e5||a.step===144e5?quando(a,z.t):rot(a,z.t)}</td><td class="${z.c>=z.o?'up':'dn'}">${px(z.c)}</td></tr>`).join('');
   }
   $('analise').hidden=false;drawAnalise(a);drawScan(a);mesa(a);
-  if(S.shown[a.k])drawVerdict(a);else verdictMsg('Pronto para analisar','Aperte Analisar. Os agentes mostram o que está acontecendo nas velas reais. A entrada sai só pelo toque no suporte ou na resistência.');
+  if(S.shown[a.k])drawVerdict(a);else verdictMsg('Pronto para analisar','Aperte Analisar. Os agentes mostram o que está acontecendo nas velas reais. A entrada sai só pela regra da VWAP, POC e área de valor.');
   if(!$('tab').contains(document.activeElement))tabs();
 }
 // Leitura completa do ativo no preço de agora
@@ -581,37 +583,37 @@ function drawAnalise(a){
   const v=a.v,k=a.bars.at(-1).t,n=Date.now();
   // refaz com vela nova, preço 0,05 ATR distante ou a cada 15 s
   if(!a.an||a.an.k!==k||Math.abs(a.an.p-a.price)>.05*v.atr||n-a.an.n>15e3)a.an={...E.analise(a.bars,v.q,a.price,TFS[a.tf].dir),k,p:a.price,n};
-  const x=a.an,g=x.gat,D=d=>d===null?['—','']:d>0?['Alta','up']:d<0?['Baixa','dn']:['Neutra','amb'];
+  const x=a.an,g=v.niv,D=d=>d===null?['—','']:d>0?['Alta','up']:d<0?['Baixa','dn']:['Neutra','amb'];
   const fechado=a.k==='XAU'&&E.goldClosed(Date.now());
   const prox=fechado?'O ouro está fechado ('+E.mercado(Date.now()).motivo+'). Abre '+quandoAbre(E.mercado(Date.now()).muda)+'.':v.action==='ENTRAR'?'Há uma entrada a mercado valendo agora, no quadro acima.'
-    :v.action==='DENTRO'?'A última operação ainda está em curso. Um sinal contrário fecha e inverte.'
-    :(v.volta?tdTxt(v)+': se passar de '+px(g.mx)+', deve '+(v.cima>0?'continuar, então compra':'voltar, então vende')+'. Se cair abaixo de '+px(g.mn)+', deve '+(v.baixo<0?'continuar, então vende':'voltar, então compra')+'.':(v.conf?'Compra se a vela fechar acima de '+px(g.mx)+'. Vende se fechar abaixo de '+px(g.mn)+'.':'Compra se passar de '+px(g.mx)+'. Vende se cair abaixo de '+px(g.mn)+'.')+(v.contra?' Se tocar e a vela fechar de volta no canal, é o contrário: venda na resistência, compra no suporte.':''))+' O preço está a '+px(Math.max(0,g.mx-a.price))+' da resistência e a '+px(Math.max(0,a.price-g.mn))+' do suporte.';
+    :v.action==='DENTRO'?'A última operação ainda está em curso. Fecha no alvo ou no stop.'
+    :faltaTxt(v)+'. Compra se a vela tocar a VWAP ('+px(g.vwap)+') e fechar acima da VAH ('+px(g.vah)+'), ou furar a VAL ('+px(g.val)+') e fechar de volta. Venda é o contrário. A vela precisa ter volume acima da média.';
   const T=(n,d)=>[n,...D(d)];
   const Z=Object.values(x.zonas).filter(Boolean),zt=Z.map(z=>`<li class="${z.s>0?'up':'dn'}"><b>${z.s>0?'Compradores':'Vendedores'} em ${px(z.de)} a ${px(z.ate)}</b><span>Reagiu ${fmt(z.f,1)} ATR ${as(z.t)}. ${z.tocando?'<b class="amb">Preço na zona agora</b>':'Faltam '+px(z.dist)}</span></li>`).join('');
-  $('analise').innerHTML='<div class="hd"><h2>Análise ao vivo</h2><span class="r num">'+px(a.price)+'</span></div>'+dl([...TFS[a.tf].dir.map((h,i)=>T('Tendência '+NH[h],x.dir[i])),['Força (ADX)',fmt(v.adx,0)+(v.adx>=25?' forte':v.adx>=20?' média':' fraca')],['RSI',fmt(v.rsi,0)],['Volatilidade',x.vol>1.3?'alta':x.vol<.7?'baixa':'normal'],['Resistência do canal',px(g.mx)],['Suporte do canal',px(g.mn)]])+'<p><b>Próximo sinal:</b> '+esc(prox)+'</p><h3>Zonas de reação forte</h3>'+(zt?'<ul class="zn num">'+zt+'</ul>':'<p>Nenhuma zona forte por perto neste tempo.</p>')+'<p class="mut">As zonas e os indicadores só mostram o que está acontecendo. A entrada sai apenas no suporte e na resistência do canal.</p>';
+  $('analise').innerHTML='<div class="hd"><h2>Análise ao vivo</h2><span class="r num">'+px(a.price)+'</span></div>'+dl([...TFS[a.tf].dir.map((h,i)=>T('Tendência '+NH[h],x.dir[i])),['Força (ADX)',fmt(v.adx,0)+(v.adx>=25?' forte':v.adx>=20?' média':' fraca')],['RSI',fmt(v.rsi,0)],['Volatilidade',x.vol>1.3?'alta':x.vol<.7?'baixa':'normal'],['VWAP',px(g.vwap)],['POC',px(g.poc)],['VAH',px(g.vah)],['VAL',px(g.val)],['Volume da última vela',v.semVol?'sem dados':fmt(v.vol/v.media,1)+'x a média']])+'<p><b>Próximo sinal:</b> '+esc(prox)+'</p><h3>Zonas de reação forte</h3>'+(zt?'<ul class="zn num">'+zt+'</ul>':'<p>Nenhuma zona forte por perto neste tempo.</p>')+'<p class="mut">As zonas e os indicadores só mostram o que está acontecendo. A entrada sai apenas pela VWAP, POC e área de valor.</p>';
 }
 function verdictMsg(t,m){$('verdict').className='';$('verdict').innerHTML=`<h3>${esc(t)}</h3><p class="mut">${esc(m)}</p>`}
 function drawVerdict(a){
   const v=a.v,p=v.plan,lado=p.d>0?'COMPRA':'VENDA',sz=S.bank*S.risk/100/p.r;let t,c='',m;
-  if(v.action==='ENTRAR'){t=lado+' A MERCADO AGORA';c=p.d>0?'buy':'sell';m=(v.sinal.tipo==='nao'?'A última vela tocou '+(p.d>0?'o suporte':'a resistência')+' e não rompeu, então é '+nl(p.d)+'. ':(v.conf?'Confirmado: a vela fechou além d':'O preço rompeu ')+((p.d>0)===(v.sinal.tipo==='segue')?'a resistência'+(v.conf?'':' de '+px(v.canal.mx)):'o suporte'+(v.conf?'':' de '+px(v.canal.mn)))+'. '+(v.volta?tdTxt(v)+': '+(v.sinal.tipo==='segue'?'deve continuar':'deve voltar')+', então é '+nl(p.d)+'. ':''))+(a.sem&&a.k==='XAU'?'Preço do futuro: na corretora, use as mesmas distâncias a partir do seu preço. ':'')+(v.st.n>=10?'Pode dar stop: neste tempo a regra acertou '+fmt(v.st.wr,0)+'% de '+v.st.n+' operações. ':'')+'Os níveis acompanham o preço ao vivo.'}
+  if(v.action==='ENTRAR'){t=lado+' A MERCADO AGORA';c=p.d>0?'buy':'sell';m=porque(p.d,v.sinal.tipo)+'. '+(a.sem&&a.k==='XAU'?'Preço do futuro: na corretora, use as mesmas distâncias a partir do seu preço. ':'')+(v.st.n>=10?'Pode dar stop: neste tempo a regra acertou '+fmt(v.st.wr,0)+'% de '+v.st.n+' operações.':'')}
   else if(v.action==='VETO'){t='SEM NEGOCIAÇÃO';m=v.vetos.join(', ')+'.'}
-  else if(v.action==='DENTRO'){t=lado+' EM CURSO';m='Entrou na vela '+das(p.t)+' em '+px(p.e)+' e está em '+(v.run>=0?'+':'−')+fmt(Math.abs(v.run))+'R na simulação. Fecha no stop ou no sinal contrário.'}
+  else if(v.action==='DENTRO'){t=lado+' EM CURSO';m='Entrou na vela '+das(p.t)+' em '+px(p.e)+' e está em '+(v.run>=0?'+':'−')+fmt(Math.abs(v.run))+'R na simulação. Fecha no alvo ou no stop.'}
   else{t='AGUARDAR';m=v.vetos.length?v.vetos.join(', ')+'.':faltaTxt(v)+'. Os níveis abaixo são só referência no preço de agora.'}
   $('verdict').className=c;
-  $('verdict').innerHTML=`<h3 class="${v.action==='ENTRAR'?(p.d>0?'up':'dn'):'amb'}">${t}</h3><p>${esc(m)}</p><div class="lv num"><div><span>${p.cond?'Preço agora':v.action==='ENTRAR'?'Entrada a mercado':'Entrada'}</span><b>${px(p.e)}</b></div><div><span>Stop</span><b class="dn">${px(p.sl)}</b></div><div><span>Proteger o lucro em</span><b class="up">${px(p.prot)}</b></div><div><span>Saída</span><b>No sinal contrário</b></div></div>
-  <ul class="ck">${[[(v.conf?'Fechou acima da resistência, ':'Rompeu a resistência, ')+px(v.canal.mx)+': '+(v.volta?v.cima>0?'deve continuar, compra':'deve voltar, venda':'compra'),v.conf?v.action==='ENTRAR'&&v.sinal.tipo!=='nao'&&p.d===v.cima:a.price>v.canal.mx],[(v.conf?'Fechou abaixo do suporte, ':'Rompeu o suporte, ')+px(v.canal.mn)+': '+(v.volta?v.baixo<0?'deve continuar, venda':'deve voltar, compra':'venda'),v.conf?v.action==='ENTRAR'&&v.sinal.tipo!=='nao'&&p.d===v.baixo&&p.d!==v.cima:a.price<v.canal.mn],...(v.modo?[['Tocou e não rompeu: compra no suporte, venda na resistência',v.action==='ENTRAR'&&v.sinal.tipo==='nao']]:[])].map(([t,o])=>`<li class="${o?'':'no'}">${t}</li>`).join('')}</ul>
-  ${`<p class="mut">Tamanho para arriscar ${usd(S.bank*S.risk/100)}: <b class="num">${fmt(sz,a.k==='BTC'?6:4)} ${a.k==='BTC'?'BTC':'oz'}</b>. Quando chegar no preço de proteger, leve o stop para um pouco além da entrada e siga o preço.${a.step<9e5?' Em 1 e 5 min, a regra perdeu muito no teste de um ano.':''}</p>`}`;
+  $('verdict').innerHTML=`<h3 class="${v.action==='ENTRAR'?(p.d>0?'up':'dn'):'amb'}">${t}</h3><p>${esc(m)}</p><div class="lv num"><div><span>${p.cond?'Preço agora':v.action==='ENTRAR'?'Entrada a mercado':'Entrada'}</span><b>${px(p.e)}</b></div><div><span>Stop</span><b class="dn">${px(p.sl)}</b></div><div><span>Alvo</span><b class="up">${px(p.tp)}</b></div><div><span>Stop vai para a entrada em</span><b>${px(p.prot)}</b></div></div>
+  <ul class="ck">${[['Compra a favor: tocou a VWAP e fechou acima da VAH',1,'tend'],['Venda a favor: tocou a VWAP e fechou abaixo da VAL',-1,'tend'],['Compra na volta: furou a VAL e fechou de volta, alvo na POC',1,'volta'],['Venda na volta: furou a VAH e fechou de volta, alvo na POC',-1,'volta']].map(([t,d,k])=>`<li class="${v.action==='ENTRAR'&&v.sinal.d===d&&v.sinal.tipo===k?'':'no'}">${t}</li>`).join('')}<li class="${v.forte?'':'no'}">Volume da última vela acima da média</li></ul>
+  ${`<p class="mut">Tamanho para arriscar ${usd(S.bank*S.risk/100)}: <b class="num">${fmt(sz,a.k==='BTC'?6:4)} ${a.k==='BTC'?'BTC':'oz'}</b>. Na metade do caminho até o alvo, leve o stop para a entrada.${a.step<9e5||a.step===9e5?' Em 1, 5 e 15 min, a regra perdeu no teste de um ano.':''}</p>`}`;
 }
 // Média por operação (R), nº de operações e acerto da regra em cada tempo, em um ano (dez/2025 a nov/2026), com custos: BTC e ouro
-const TESTE=[["1m",-0.6,93872,19,-0.47,99073,25],["5m",-0.23,14280,37,-0.18,15158,40],["15m",-0.13,4323,44,-0.06,4378,48],["30m",-0.08,2025,49,-0.04,2148,50],["1h",-0.05,968,50,-0.04,1066,54],["2h",-0.07,444,52,-0.02,493,51],["4h",-0.12,181,45,0.05,165,55]];
+const TESTE=[["1m",-0.095,1127,23,-0.061,3561,23],["5m",-0.106,894,23,-0.046,915,23],["15m",-0.071,392,23,-0.041,347,24],["30m",-0.142,194,22,0.002,178,27],["1h",0.18,103,29,-0.068,71,25],["2h",0.093,55,31,0.221,44,36],["4h",0.278,23,35,-0.1,26,31]];
 const TABS=[['pos','Posição'],['risk','Limites de risco'],['hist','Histórico'],['flow','Teste da regra']];
 function tabs(){
   const a=cur(),v=a.v;$('tabs').innerHTML=TABS.map(([k,n])=>`<button role="tab" data-t="${k}" aria-selected="${k===S.tab}">${n}</button>`).join('');if(!v)return;
   const T=v.open;let h='';
-  if(S.tab==='pos')h=dl([['Ativo',C[a.k].name],['Posição',T?(T.d>0?'Compra':'Venda')+(T.seguro?' (lucro protegido)':''):'Zerada'],['Entrada',T?fmt(T.e):'—'],['Preço',fmt(a.price)],['Resultado',T?(v.run>=0?'+':'')+fmt(v.run)+'R':'—',T?(v.run>=0?'up':'dn'):''],['Situação',T?'EM CURSO':'PROCURANDO','up']])+'<p>Última entrada da regra, acompanhada em simulação. Não é a sua conta </p>';
-  if(S.tab==='risk')h=dl([['Stop','2,5 × ATR','dn'],['Com 0,5R de lucro','stop vai para o lucro'],['Depois disso','stop segue 1R atrás'],['Tocou o outro lado',v.volta?'não fecha':'fecha'],['Sinal contrário','fecha e inverte'],['ATR agora',px(v.atr)]])+`<label>Banca ($)<input id="iB" type="number" inputmode="decimal" min="1" value="${S.bank}"></label><label>Risco por operação (%)<input id="iR" type="number" inputmode="decimal" min="0.1" max="5" step="0.1" value="${S.risk}"></label><p>1R é a distância entre a entrada e o stop. O risco vai de 0,1% a 5%.</p>`;
+  if(S.tab==='pos')h=dl([['Ativo',C[a.k].name],['Posição',T?(T.d>0?'Compra':'Venda')+(T.seguro?' (stop na entrada)':''):'Zerada'],['Entrada',T?fmt(T.e):'—'],['Preço',fmt(a.price)],['Resultado',T?(v.run>=0?'+':'')+fmt(v.run)+'R':'—',T?(v.run>=0?'up':'dn'):''],['Situação',T?'EM CURSO':'PROCURANDO','up']])+'<p>Última entrada da regra, acompanhada em simulação. Não é a sua conta </p>';
+  if(S.tab==='risk')h=dl([['Stop a favor da tendência','1,5 × ATR além da vela','dn'],['Alvo a favor da tendência','1,5 vez o risco','up'],['Stop na volta','0,5 × ATR além da vela','dn'],['Alvo na volta','POC','up'],['Metade do caminho','stop vai para a entrada'],['Spread máximo','0,25 × ATR'],['ATR agora',px(v.atr)]])+`<label>Banca ($)<input id="iB" type="number" inputmode="decimal" min="1" value="${S.bank}"></label><label>Risco por operação (%)<input id="iR" type="number" inputmode="decimal" min="0.1" max="5" step="0.1" value="${S.risk}"></label><p>1R é a distância entre a entrada e o stop. O risco vai de 0,1% a 5%.</p>`;
   if(S.tab==='hist')h='<table><tr><th>Entrada em</th><th>Lado</th><th>Preço</th><th>Fim</th><th>Resultado</th></tr>'+v.tr.filter(x=>!x.open).slice(-15).reverse().map(x=>`<tr><td>${quando(a,x.t)}</td><td>${x.d>0?'Compra':'Venda'}</td><td>${px(x.e)}</td><td>${x.why}</td><td class="${x.R>0?'up':'dn'}">${x.R>0?'+':''}${fmt(x.R)}R</td></tr>`).join('')+'</table>';
-  if(S.tab==='flow'){const s=v.st;h=dl([['Operações',s.n],['Acerto',fmt(s.wr,0)+'%'],['Média/op.',(s.exp>=0?'+':'')+fmt(s.exp)+'R',s.exp>0?'up':'dn'],['Fator de lucro',fmt(s.pf)],['Stops seguidos',s.streak],['Custos','incluídos']])+`<p>Os números acima são de ${tfn()}. Abaixo, a regra em cada tempo, no último ano, com custos. Espera a vela fechar: fechou fora, entra a favor; tocou e voltou, contra; tocou o outro lado, fecha. O de 1 dia tem poucas operações para medir.</p><table><tr><th>Tempo</th><th>BTC</th><th>Acerto</th><th>Ouro</th><th>Acerto</th></tr>${TESTE.map(([f,b,bn,bw,x,xn,xw])=>`<tr${f===S.tf?' style="font-weight:700;background:#ffffff14"':''}><td>${f}</td>`+[[b,bn,bw],[x,xn,xw]].map(([m,n,w])=>`<td class="${m>0?'up':'dn'}">${m>0?'+':''}${fmt(m)}R</td><td>${w}% de ${n}</td>`).join('')+'</tr>').join('')}</table><p>Esta regra entra muitas vezes e o custo pesa. No mesmo ano, seguir só o rompimento ou deixar a tendência decidir deu resultado melhor. Os dois estão nos ajustes do robô.</p>`}
+  if(S.tab==='flow'){const s=v.st;h=dl([['Operações',s.n],['Acerto',fmt(s.wr,0)+'%'],['Média/op.',(s.exp>=0?'+':'')+fmt(s.exp)+'R',s.exp>0?'up':'dn'],['Fator de lucro',fmt(s.pf)],['Stops seguidos',s.streak],['Custos','incluídos']])+`<p>Os números acima são de ${tfn()}. Abaixo, a regra em cada tempo, no último ano, com custos. Entra pela VWAP, POC e área de valor. Perto de 1 em cada 5 fecha no preço de entrada, sem ganho nem perda. O de 1 dia não foi medido.</p><table><tr><th>Tempo</th><th>BTC</th><th>Acerto</th><th>Ouro</th><th>Acerto</th></tr>${TESTE.map(([f,b,bn,bw,x,xn,xw])=>`<tr${f===S.tf?' style="font-weight:700;background:#ffffff14"':''}><td>${f}</td>`+[[b,bn,bw],[x,xn,xw]].map(([m,n,w])=>`<td class="${m>0?'up':'dn'}">${m>0?'+':''}${fmt(m)}R</td><td>${w}% de ${n}</td>`).join('')+'</tr>').join('')}</table><p>De 1 a 15 min, perdeu nos dois ativos. De 1 h para cima houve poucas operações, então o resultado pode ser sorte.</p>`}
   $('tab').innerHTML=h;
 }
 
@@ -623,17 +625,17 @@ const noCanal=v=>v.lugar>1?'acima':v.lugar<0?'abaixo':fmt(v.lugar*100,0)+'%';
 function leituras(a){const v=a.v,q=v.q,n=a.bars.length,i=n-2,z=a.an||{},b=a.bars,p=v.plan,fech=a.k==='XAU'&&E.goldClosed(Date.now()),s=SC[a.k],lb=!fech&&fresco(s.bt,30)?s.book:null,R=[];
   const add=(...x)=>R.push(x),c=q.c[i],t=c>q.e200[i]&&q.e50[i]>q.e200[i]?1:c<q.e200[i]&&q.e50[i]<q.e200[i]?-1:0;
   add('SCOUT',t?'tendência de '+(t>0?'alta':'baixa'):'sem tendência',n-12,q.e200[n-12],false,t?(t>0?'alta':'baixa'):'lateral',t);
-  add('SIGNAL',canTxt(v).toLowerCase(),n-10,v.perto>0?v.canal.mx:v.canal.mn,true,px(v.perto>0?v.canal.mx:v.canal.mn),E.rompe(v.canal,a.price));
+  add('SIGNAL',canTxt(v),n-10,v.niv.poc,true,'POC '+px(v.niv.poc),v.lugar>1?1:v.lugar<0?-1:0);
   add('SHILL','RSI '+fmt(v.rsi,0)+(v.rsi>=70?', esticado para cima':v.rsi<=30?', esticado para baixo':''),n-1,'rsi',false,'RSI '+fmt(v.rsi,0),v.rsi>=55?1:v.rsi<=45?-1:0);
   const zs=Object.values(z.zonas||{}).filter(Boolean).sort((x,y)=>x.dist-y.dist)[0];
   add('WHALE',zs?(zs.s>0?'compradores':'vendedores')+' em '+px((zs.de+zs.ate)/2):lb?'compra '+fmt(lb.pct,0)+'% do book':'sem zona por perto',n-6,zs?(zs.de+zs.ate)/2:a.price,!!zs,lb?'compra '+fmt(lb.pct,0)+'%':zs?'zona a '+fmt(zs.dist,zs.dist<100?1:0):'sem zona',lb?(lb.pct>=60?1:lb.pct<=40?-1:0):0);
   let g=n-2;for(let j=n-2;j>n-32;j--)if(b[j].h-b[j].l>b[g].h-b[g].l)g=j;
   add('RUG','maior vela: '+px(b[g].h-b[g].l),g,b[g].h,false,z.vol>1.3?'agitado':z.vol<.7?'calmo':'normal',0);
-  add('SNIPER',v.action==='ENTRAR'?({nao:'tocou e não rompeu',segue:v.volta?'rompeu, deve continuar':'rompeu',volta:'rompeu, deve voltar'})[v.sinal.tipo]:v.action==='DENTRO'?(p.d>0?'compra':'venda')+' em curso':faltaTxt(v).toLowerCase(),n-1,v.perto>0?v.canal.mx:v.canal.mn,true,v.action==='ENTRAR'?nl(p.d):v.action==='DENTRO'?'em curso':'a '+px(Math.abs((v.perto>0?v.canal.mx:v.canal.mn)-a.price)),v.action==='ENTRAR'||v.action==='DENTRO'?p.d:0);
-  add('EXIT','protege o lucro em '+px(p.prot),n-4,p.prot,true,px(p.prot),0);
+  add('SNIPER',v.action==='ENTRAR'?mini(porque(p.d,v.sinal.tipo)):v.action==='DENTRO'?nl(p.d)+' em curso':mini(faltaTxt(v)),n-1,v.perto,true,v.action==='ENTRAR'?nl(p.d):v.action==='DENTRO'?'em curso':'a '+px(Math.abs(v.perto-a.price)),v.action==='ENTRAR'||v.action==='DENTRO'?p.d:0);
+  add('EXIT','alvo em '+px(p.tp),n-4,p.tp,true,px(p.tp),0);
   add('RISK','stop em '+px(p.sl),n-8,p.sl,true,px(p.sl),0);
   const u=v.tr.filter(x=>!x.open).at(-1);add('JOURNAL',u?'última operação: '+(u.R>0?'+':'')+fmt(u.R)+'R':'sem operações',u?u.i:n-1,u?u.e:a.price,false,u?(u.R>0?'+':'')+fmt(u.R)+'R':'—',0);
-  add('CHIEF',fech?'mercado fechado':v.lugar>1||v.lugar<0?'preço '+noCanal(v)+' do canal':'preço em '+noCanal(v)+' do canal',n-1,a.price,false,noCanal(v),0);return R}
+  add('CHIEF',fech?'mercado fechado':v.lugar>1||v.lugar<0?'preço '+noCanal(v)+' da área de valor':'preço em '+noCanal(v)+' da área de valor',n-1,a.price,false,noCanal(v),0);return R}
 const readings=a=>leituras(a).filter(x=>x[0]!=='CHIEF'&&x[0]!=='JOURNAL');
 function mesa(a){if(!a.v)return;for(const x of leituras(a)){const e=$('ld-'+x[0]);if(e.textContent!==x[5])e.textContent=x[5];e.className=x[6]>0?'up':x[6]<0?'dn':''}}
 function spot(x){if(!geo)return[150,100];const n=cur().bars.length,X=geo.x(Math.max(0,Math.min(geo.N-1,x[2]-n+geo.N)));let y=x[3]==='rsi'?(pro()?G.yRsi(cur().v.rsi):null)??geo.y(cur().price):geo.y(x[3]||0);
@@ -653,7 +655,7 @@ async function analyze(){
     const go=v.action==='ENTRAR';$('shield').hidden=go||S.sel!==a.k;
     $('card').innerHTML=`<b class="${go?(p.d>0?'up':'dn'):'amb'}">${go?L+' A MERCADO':v.action==='DENTRO'?L+' EM CURSO':v.action==='VETO'?'SEM NEGOCIAÇÃO':'AGUARDAR'}</b>${canTxt(v)}`;
     log('CHIEF',go?a.k+' '+L.toLowerCase()+' liberada':a.k+' sem entrada agora');
-    aviso(C[a.k].name,go?L+' a mercado '+px(p.e):v.action==='DENTRO'?L.toLowerCase()+' em curso':v.action==='VETO'?v.vetos[0].toLowerCase():'aguardar',go?(p.d>0?'up':'dn'):'amb',go?'Stop '+px(p.sl)+' · proteger o lucro em '+px(p.prot):canTxt(v));
+    aviso(C[a.k].name,go?L+' a mercado '+px(p.e):v.action==='DENTRO'?L.toLowerCase()+' em curso':v.action==='VETO'?v.vetos[0].toLowerCase():'aguardar',go?(p.d>0?'up':'dn'):'amb',go?'Stop '+px(p.sl)+' · alvo '+px(p.tp):canTxt(v));
     setTimeout(()=>{$('card').hidden=$('shield').hidden=true},6000);
   }finally{S.busy=false;panels()}
 }
@@ -681,7 +683,7 @@ let vRun=false;setInterval(async()=>{if(!mcp||document.hidden||vRun)return;vRun=
 let vez=0;function idle(){const a=cur();
   if(!document.hidden&&!S.busy&&a?.v&&flyers.size<2&&!(pro()&&(!G.estado().ag||G.desenho.estado.ferr))){
     const R=leituras(a),x=R[vez%R.length];vez++;visit(x,1700);$('deskMsg').textContent=x[0]+' / '+x[1];$('deskMsg').style.color=acol[x[0]];
-    if(x[0]==='CHIEF')log('CHIEF',a.k==='XAU'&&E.goldClosed(Date.now())?'Ouro fechado: revisão das últimas velas':a.k+': '+faltaTxt(a.v).toLowerCase())}
+    if(x[0]==='CHIEF')log('CHIEF',a.k==='XAU'&&E.goldClosed(Date.now())?'Ouro fechado: revisão das últimas velas':a.k+': '+mini(faltaTxt(a.v)))}
   // gráfico limpo: os agentes trabalham na mesa, sem cobrir as velas
   else if(!document.hidden&&!S.busy&&a?.v&&pro()&&!G.estado().ag){const R=leituras(a),x=R[vez%R.length],el=$('ag-'+x[0]);vez++;for(const o of $('desk').querySelectorAll('.le'))o.classList.remove('le');el.classList.add('le');$('deskMsg').textContent=x[0]+' / '+x[1];$('deskMsg').style.color=acol[x[0]]}
   setTimeout(idle,1500)}

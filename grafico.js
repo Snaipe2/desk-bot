@@ -142,8 +142,8 @@ function abre(caixa,opt){el=caixa;op=opt;{const l=op.ler();on={...PAD,...(l.v===
   vol=ch.addSeries(LC.HistogramSeries,{priceScaleId:'vol',...semLinha,priceFormat:{type:'volume'}});ch.priceScale('vol').applyOptions({scaleMargins:{top:.84,bottom:0}});
   const fio=(color,lineWidth=1,x)=>ch.addSeries(LC.LineSeries,{priceFormat:pf(),color,lineWidth,...semLinha,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null,...x});
   bb=[fio('#2962ffcc'),fio('#ff6d00bb'),fio('#2962ffcc')];vwap=fio('#e040fb',2);
-  // o canal da regra, vela a vela: em cima a resistência, embaixo o suporte das 20 velas anteriores
-  can=['#ff9f43','#4da3ff'].map(c=>fio(c,1,{lineType:LC.LineType.WithSteps}));
+  // os níveis da regra, vela a vela: VAH, POC, VWAP e VAL das 120 velas fechadas anteriores
+  can=['#4da3ff','#ff9f43','#e8ecf1','#4da3ff'].map(c=>fio(c,1,{lineType:LC.LineType.WithSteps}));
   for(const[k,,c]of MM)mms[k]=fio(c);
   principal();
   ch.subscribeCrosshairMove(p=>{const i=p.logical;hover=p.point&&p.time!==undefined&&dados&&i>=0&&i<vb.length?i:null;op.legenda(hover)});
@@ -163,7 +163,7 @@ function aplica(){vol.applyOptions({visible:on.vol});for(const k in mms)mms[k].a
 /* ---------- indicadores só do gráfico ---------- */
 const ema=(a,n)=>{const k=2/(n+1);let e=a[0];return a.map(x=>e=x*k+e*(1-k))};
 function extras(a){const c=a.v.q.c,b=a.bars,r={};
-  if(on.can){r.cx=[];r.cn=[];for(let i=20;i<b.length;i++){let x=-Infinity,n=Infinity;for(let j=i-20;j<i;j++){if(b[j].h>x)x=b[j].h;if(b[j].l<n)n=b[j].l}r.cx[i]=x;r.cn[i]=n}}
+  if(on.can){r.n=[[],[],[],[]];for(let i=120;i<b.length;i++){const L=Engine.faixas(b,i-1);if(L)['vah','poc','vwap','val'].forEach((k,j)=>r.n[j][i]=L[k])}}
   if(on.bb){r.m=[];r.s=[];r.i=[];let s=0,q=0;const z=c[0];c.forEach((x,i)=>{x-=z;s+=x;q+=x*x;if(i>=20){const y=c[i-20]-z;s-=y;q-=y*y}if(i>=19){const m=s/20,d=2*Math.sqrt(Math.max(0,q/20-m*m));r.m[i]=m+z;r.s[i]=m+z+d;r.i[i]=m+z-d}})}
   if(on.vwap&&(a.k==='BTC'||a.mt)&&a.step<864e5){r.w=[];let d=null,pv=0,v=0;b.forEach((x,i)=>{const k=Math.floor(x.t/864e5);if(k!==d){d=k;pv=v=0}pv+=(x.h+x.l+x.c)/3*x.v;v+=x.v;r.w[i]=v?pv/v:undefined})}
   if(on.macd){const e=ema(c,12),l=ema(c,26);r.macd=e.map((x,i)=>x-l[i]);r.sinal=ema(r.macd,9)}
@@ -185,7 +185,7 @@ function pinta(a,now,preco){
   // cada série e seus valores: serve para carregar tudo e para atualizar só a última vela
   const pares=()=>{const r=MM.map(([e,,,w])=>[mms[e],i=>i<w?{time:T(b[i])}:P(q[e],i)]);
     if(on.bb)r.push([bb[0],i=>P(ex.s,i)],[bb[1],i=>P(ex.m,i)],[bb[2],i=>P(ex.i,i)]);
-    r.push([vwap,i=>P(ex.w,i)]);if(on.can)r.push([can[0],i=>P(ex.cx,i)],[can[1],i=>P(ex.cn,i)]);
+    r.push([vwap,i=>P(ex.w,i)]);if(on.can)can.forEach((s,j)=>r.push([s,i=>P(ex.n?.[j],i)]));
     if(sub.rsi)r.push([sub.rsi[0],i=>i<14?{time:T(b[i])}:P(q.rsi,i)]);
     if(sub.macd)r.push([sub.macd[0],i=>{if(i<34)return{time:T(b[i])};const j=ix[i],h=ex.macd[j]-ex.sinal[j],p=ex.macd[j-1]-ex.sinal[j-1];return{time:T(b[i]),value:h,color:h>=0?(h>=p?'#26a69a':'#b2dfdb'):(h<p?'#ff5252':'#ffcdd2')}}],[sub.macd[1],i=>i<34?{time:T(b[i])}:P(ex.macd,i)],[sub.macd[2],i=>i<34?{time:T(b[i])}:P(ex.sinal,i)]);
     if(sub.atr)r.push([sub.atr[0],i=>i<14?{time:T(b[i])}:P(q.atr,i)]);return r};
@@ -198,19 +198,19 @@ function pinta(a,now,preco){
   if(a.v!==ultV){ultV=a.v;ex=extras(a);for(const[ser,f]of pares())ser.update(f(m-1));
     // operações passadas da regra
     // setas da regra com o motivo da entrada; em amarelo, o que o robô fez de verdade na conta
-    const M=[],MOT={segue:'segue',volta:'volta',nao:'toque'};if(on.ops){for(const x of a.v.tr.slice(-10)){const e=b[dp[x.i]];if(!e)continue;
+    const M=[],MOT={tend:'VWAP',volta:'POC'};if(on.ops){for(const x of a.v.tr.slice(-10)){const e=b[dp[x.i]];if(!e)continue;
         M.push({time:T(e),position:x.d>0?'belowBar':'aboveBar',shape:x.d>0?'arrowUp':'arrowDown',color:x.d>0?'#00c2a0':'#ff5d69',text:(x.d>0?'C':'V')+(pequeno()?'':' '+MOT[x.tipo])});
         const f=!x.open&&b[dp[x.j]];if(f&&!pequeno())M.push({time:T(f),position:x.d>0?'aboveBar':'belowBar',shape:'circle',size:.5,color:x.R>0?'#00c2a0':'#ff5d69',text:(x.R>0?'+':'')+op.fmt(x.R)+'R'})}
       for(const x of op.feitas(a)){let i=m-1;while(i>0&&b[i].t>x.t)i--;if(b[i].t<=x.t)M.push({time:T(b[i]),position:x.d>0?'belowBar':'aboveBar',shape:'square',size:.7,color:'#ffd54a',text:x.n})}}
     marc.setMarkers(M.sort((x,y)=>x.time-y.time))}
   const mt=op.mt5(a),mk=k+mt.join();if(mk!==mtK){mtK=mk;mtL.forEach(l=>{try{vela.removePriceLine(l)}catch{}});mtL=mt.map(([t,p,c])=>vela.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:LC.LineStyle.LargeDashed,axisLabelVisible:true,title:t}))}
-  const vivo=a.v.action==='ENTRAR',pl=op.mostra(a)&&(on.niv||vivo)?a.v.plan:null,z=a.an?.zonas,pk=[k,pl&&[pl.e,pl.sl,pl.prot,pl.cond,vivo],on.zonas&&z&&Object.values(z).map(x=>x&&[x.de,x.ate]),n].join('|');
+  const vivo=a.v.action==='ENTRAR',pl=op.mostra(a)&&(on.niv||vivo)?a.v.plan:null,z=a.an?.zonas,pk=[k,pl&&[pl.e,pl.sl,pl.tp,pl.cond,vivo],on.zonas&&z&&Object.values(z).map(x=>x&&[x.de,x.ate]),n].join('|');
   if(pk!==plano){plano=pk;linhas.forEach(l=>vela.removePriceLine(l));linhas=[];caixas=[];niveis=[];
     if(on.zonas&&z)for(const x of Object.values(z))if(x)caixas.push({de:x.de,ate:x.ate,t:x.t,cor:x.s>0?'#0899811f':'#f236451f',nome:x.s>0?'Compradores':'Vendedores',tinta:x.s>0?'#42bda8':'#f7737f'});
     // só um sinal de verdade força a escala; os níveis de referência não achatam as velas
-    if(pl){if(!pl.cond)niveis=[pl.sl,pl.prot];const st=pl.cond?LC.LineStyle.Dotted:LC.LineStyle.Solid;
-      for(const[t,p,c]of[...(pl.cond?[]:[[vivo?'A MERCADO':'ENTRADA',pl.e,'#eef1f4']]),['STOP',pl.sl,DN],['PROTEGER O LUCRO',pl.prot,UP]])linhas.push(vela.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:st,axisLabelVisible:true,title:t}));
-      if(vivo)caixas.push({i:m-1,de:pl.e,ate:pl.prot,cor:'#0899812e'},{i:m-1,de:pl.sl,ate:pl.e,cor:'#f236452e'})}
+    if(pl){if(!pl.cond)niveis=[pl.sl,pl.tp];const st=pl.cond?LC.LineStyle.Dotted:LC.LineStyle.Solid;
+      for(const[t,p,c]of[...(pl.cond?[]:[[vivo?'A MERCADO':'ENTRADA',pl.e,'#eef1f4']]),['STOP',pl.sl,DN],['ALVO',pl.tp,UP]])linhas.push(vela.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:st,axisLabelVisible:true,title:t}));
+      if(vivo)caixas.push({i:m-1,de:pl.e,ate:pl.tp,cor:'#0899812e'},{i:m-1,de:pl.sl,ate:pl.e,cor:'#f236452e'})}
     ch.applyOptions({});redesenha()}
 }
 const agora=()=>{ch.timeScale().applyOptions({barSpacing:EB(),rightOffset:pequeno()?4:8});ch.timeScale().scrollToRealTime();ch.priceScale('right').applyOptions({autoScale:true})};
