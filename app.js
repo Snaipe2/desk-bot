@@ -665,14 +665,16 @@ $('fonB').onclick=e=>{const b=e.target.closest('button');if(!b||S.busy||b.datase
   $('card').hidden=$('shield').hidden=true;log('CHIEF','Fonte: '+b.textContent);verdictMsg('Trocando para '+b.textContent,'Buscando as velas desta fonte.');$('pdm').innerHTML=$('kp').innerHTML=$('tab').innerHTML='';$('cPrice').textContent='—';$('cVar').textContent=$('cFonte').textContent='';$('ohlc').textContent='';
   replayEq();panels();tabs();drawMercado();$('fonB').querySelector(`[data-s=${FONTE}]`).focus();loop()};
 // Troca o tempo: recalcula tudo com preço novo antes de mostrar qualquer entrada
-$('tfs').onclick=e=>{const b=e.target.closest('button');if(!b||S.busy||b.dataset.f===S.tf)return;S.tf=b.dataset.f;S.troca=Date.now();store.set('tf',S.tf);
+// troca o tempo do gráfico; devolve false se a análise estiver no meio
+function trocaTf(f,foco){if(S.busy||!TFS[f])return false;if(f===S.tf)return true;S.tf=f;S.troca=Date.now();store.set('tf',S.tf);
   for(const a of Object.values(ativos()))if(!a.run){a.v=a.an=a.zs=a.zt=null;a.try=a.cand=0}
   $('card').hidden=$('shield').hidden=true;log('CHIEF','Tempo '+tfn());if(!cur().v)verdictMsg('Carregando '+tfn(),'Buscando as velas reais deste tempo.');$('pdm').innerHTML=$('kp').innerHTML=$('tab').innerHTML='';$('cPrice').textContent='—';$('cVar').textContent=$('cFonte').textContent='';$('ohlc').textContent='';
-  replayEq();panels();tabs();drawMercado();$('tfs').querySelector(`[data-f="${S.tf}"]`).focus();loop()};
+  replayEq();panels();tabs();drawMercado();if(foco)$('tfs').querySelector(`[data-f="${S.tf}"]`).focus();loop();return true}
+$('tfs').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.f!==S.tf&&trocaTf(b.dataset.f,true))robo?.mudouTempo()};
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.tab=b.dataset.t;store.set('tab',S.tab);tabs();$('tabs').querySelector(`[data-t=${S.tab}]`).focus()};
 $('tab').addEventListener('change',e=>{const x=+e.target.value;if(e.target.id==='iB'&&x>=1)S.bank=x;if(e.target.id==='iR'&&x>0)S.risk=Math.min(5,Math.max(.1,x));e.target.value=e.target.id==='iB'?S.bank:S.risk;store.set('bank',S.bank);store.set('risk',S.risk);panels()});
 panels();tabs();drawMercado();replayEq();requestAnimationFrame(frame);setInterval(loop,1000);setTimeout(idle,1500);
-robo=Robo({$,mcp:()=>mcp,store,esc,fmt,px,toast,log,dm,hm,som:()=>tocaZona(true)});
+robo=Robo({$,mcp:()=>mcp,store,esc,fmt,px,toast,log,dm,hm,som:()=>tocaZona(true),tempo:()=>S.tf,trocaTf});
 (async()=>{mcp=await window.claude?.use?.('mcp')??null;
   if(!mcp){for(const a of Object.values(ativos()))a.err='Esta visualização não tem acesso aos conectores';panels();return}
   loop();const w=setInterval(()=>{if(cur().v){clearInterval(w);replayEq();log('SCOUT','Preços reais conectados')}},300)})();
