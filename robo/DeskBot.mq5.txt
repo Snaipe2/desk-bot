@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.00"
+#property version   "2.10"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -17,6 +17,7 @@ input bool   TesteAlvos  = true;  // Só no testador: lucros pequenos, médios e
 input bool   TesteProtege= true;  // Só no testador: não deixar lucro virar perda
 input bool   TesteInicio = true;  // Só no testador: entrar só no começo da força
 input bool   TesteVela   = true;  // Só no testador: pegar o lucro na vela e fechar
+input bool   TesteSegue  = true;  // Só no testador: seguir o lucro até virar
 input int    TesteMinimo = 6;     // Só no testador: entrar a partir de quantas condições
 input int    TesteTempos = 0;     // Só no testador: soma dos tempos juntos (0 = só o TesteTempo)
 input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
@@ -27,7 +28,7 @@ input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira d
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "2.0"
+#define VERSAO  "2.1"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -343,6 +344,7 @@ struct Config
    bool     protege;  // no lucro: stop vai para o lucro e a fraqueza fecha mais cedo
    bool     inicio;   // só entra com a força subindo e sem sinal de fraqueza
    bool     vela;     // entra em cada vela com oportunidade e fecha no fim dela, se houver lucro
+   bool     segue;    // D+ e D- escolhem o lado e o stop acompanha o lucro até o preço virar
    int      minimo;   // condições para entrar: 7 = regra, 6 ou 5 = oportunidades
    double   risco;
    int      maxops;
@@ -742,7 +744,22 @@ void Cuida(const int x)
       bool zero=sl>0.0 && d*(sl-e)>=-2.0*ponto;
       string f="";
       // já andou metade do risco a favor: o stop passa para o lucro e a operação não volta a ficar negativa
-      if(cfg.protege && anda>=0.5*r)
+      // seguindo o lucro: depois de andar 0,5 R, o stop fica 0,3 R atrás do melhor preço e só anda a favor
+      if(cfg.segue && anda>=0.5*r)
+        {
+         double atras=preco-d*0.3*r;
+         if((sl<=0.0 || d*(atras-sl)>=0.03*r) && MathAbs(preco-atras)>SymbolInfoInteger(s,SYMBOL_TRADE_STOPS_LEVEL)*ponto)
+           {
+            if(MoveStop(t,s,atras,tp,f))
+              {
+               sl=atras;
+               zero=true;
+              }
+            else
+               erro="seguir o lucro: "+f;
+           }
+        }
+      if(cfg.protege && !cfg.segue && anda>=0.5*r)
         {
          double seguro=e+d*0.1*r;
          if((sl<=0.0 || d*(seguro-sl)>ponto) && MathAbs(preco-seguro)>SymbolInfoInteger(s,SYMBOL_TRADE_STOPS_LEVEL)*ponto)
@@ -757,7 +774,7 @@ void Cuida(const int x)
            }
         }
       // lucro grande: o stop acompanha o preço a 1,5 R depois de andar 1 R
-      if(tam==2)
+      if(tam==2 && !cfg.segue)
         {
          double novo=preco-d*1.5*r;
          if(anda>=r && (sl<=0.0 || d*(novo-sl)>=0.1*r) && !MoveStop(t,s,novo,tp,f))
@@ -786,7 +803,7 @@ void Cuida(const int x)
            }
         }
       // alvo improvável: decide uma vez por vela fechada, só com lucro
-      if((!cfg.saida && !cfg.protege && !cfg.vela) || !Calcula(x,tempo))
+      if((!cfg.saida && !cfg.protege && !cfg.vela && !cfg.segue) || !Calcula(x,tempo))
          continue;
       int i=mo[x].n-2;
       if(at[x].saidaEm==mo[x].t[i] || (long)mo[x].t[i]+tempo*60<=(long)abriu)
@@ -795,10 +812,10 @@ void Cuida(const int x)
       double taxa=at[x].custo*e/r;
       int fraca=Fraqueza(mo[x],i,d);
       bool fecha=g>taxa+0.1 && anda/r>taxa && lucro>0.0 && fraca==3;
-      if(cfg.protege)      // no lucro, 2 sinais de que a força acabou já bastam
+      if(cfg.protege || cfg.segue)      // no lucro, 2 sinais de que a força acabou já bastam
          fecha=anda>0.1*r && lucro>0.0 && fraca>=2;
       // a vela fechou e a operação está no lucro, já descontado o spread: pega o lucro
-      bool navela=cfg.vela && tam==1 && lucro>0.0 && anda>0.02*r;
+      bool navela=cfg.vela && !cfg.segue && tam==1 && lucro>0.0 && anda>0.02*r;
       if(fecha || navela)
         {
          if(!Fecha(t,0.0,navela ? "DeskBot vela" : "DeskBot antes do alvo",f))
@@ -978,7 +995,7 @@ void Procura(const int x,const string trava)
       at[x].motivo="carregando histórico da corretora";
       return;
      }
-   if(cfg.vela && MesaOcupada(s,at[x].tempo))
+   if((cfg.vela || cfg.segue) && MesaOcupada(s,at[x].tempo))
      {
       at[x].acao="EM OPERACAO";
       at[x].motivo="esperando a operação deste tempo fechar";
@@ -989,7 +1006,7 @@ void Procura(const int x,const string trava)
    int d=0;
    int k=n-1;
    int tam=0;
-   if(cfg.vela)
+   if(cfg.vela || cfg.segue)
      {
       // cada vela fechada com oportunidade vale uma entrada, sem esperar um sinal novo
       d=SinalForte(mo[x],k);
@@ -1000,7 +1017,13 @@ void Procura(const int x,const string trava)
          at[x].motivo=cfg.inicio && at[x].cond>=cfg.minimo ? "esperando a força começar" : "faltam condições";
          return;
         }
-      tam=1;
+      // D+ acima do D- compra, D- acima do D+ vende
+      if(cfg.segue && d*(mo[x].pd[k]-mo[x].md[k])<=0.0)
+        {
+         at[x].motivo="D+ e D- não confirmam o lado";
+         return;
+        }
+      tam=cfg.segue ? 2 : 1;
      }
    else
      {
@@ -1197,7 +1220,7 @@ string TextoEstado(const string trava)
       if(virgula)
          r+=",";
       virgula=true;
-      r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"cond\":"+I(at[x].cond)+",\"lado\":"+I(at[x].lado)+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
+      r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"cond\":"+I(at[x].cond)+",\"lado\":"+I(at[x].lado)+(mo[x].n>2 && mo[x].atr[mo[x].n-2]>0.0 ? ",\"dp\":"+N(100.0*mo[x].pd[mo[x].n-2]/mo[x].atr[mo[x].n-2],1)+",\"dm\":"+N(100.0*mo[x].md[mo[x].n-2]/mo[x].atr[mo[x].n-2],1) : "")+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
       r+=",\"n\":"+I(at[x].p.n)+",\"media\":"+N(at[x].p.media,3)+",\"rm\":"+N(RiscoMinimo(x),3)+",\"vm\":"+N(at[x].s=="" ? 0.0 : SymbolInfoDouble(at[x].s,SYMBOL_VOLUME_MIN),3)+"}";
      }
    r+="],\"pos\":[";
@@ -1238,7 +1261,7 @@ string Motivo(const ulong d,const double lucro,const int tam)
    if(r==DEAL_REASON_SL)
      {
       if(lucro>=0.0)
-         return("Stop já no lucro");
+         return(tam==2 ? "Seguiu o lucro até virar" : "Stop já no lucro");
       return("Stop");
      }
    if(StringFind(c,"vela")>=0)
@@ -1354,6 +1377,8 @@ void LeConfig(const string linha)
          cfg.inicio=v=="1";
       if(k=="vela")
          cfg.vela=v=="1";
+      if(k=="segue")
+         cfg.segue=v=="1";
       if(k=="minimo")
          cfg.minimo=(int)Num(v,5,7,7);
       if(k=="tempos")
@@ -1529,6 +1554,7 @@ int OnInit()
    cfg.protege=teste && TesteProtege;
    cfg.inicio=teste && TesteInicio;
    cfg.vela=teste && TesteVela;
+   cfg.segue=teste && TesteSegue;
    cfg.minimo=teste ? TesteMinimo : 7;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
