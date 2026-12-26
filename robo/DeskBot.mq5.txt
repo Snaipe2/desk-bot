@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
 //| Desk Bot - robô para MetaTrader 5                                |
-//| Mesma regra do app: rompimento. Compra acima da máxima das       |
-//| últimas 20 velas, vende abaixo da mínima e inverte se virar.     |
+//| Mesma regra do app: rompeu a resistência compra, não rompeu vende|
+//| rompeu o suporte vende, não rompeu compra. Canal de 20 velas.    |
 //| Quem liga e ajusta é o app. Conta real só se você liberar nele.  |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.60"
+#property version   "2.70"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -19,7 +19,7 @@ input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pe
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 
 #define CANAL   20           // velas do canal de resistência e suporte
-#define VERSAO  "2.6"
+#define VERSAO  "2.7"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -84,7 +84,7 @@ double Suporte(const Motor &m)
    return(x);
   }
 
-// Rompimento, a única regra de entrada: 1 compra, -1 venda, 0 dentro do canal
+// Rompimento: 1 compra, -1 venda, 0 dentro do canal
 int Rompe(const Motor &m,const double preco)
   {
    if(m.n<CANAL+2 || preco<=0.0)
@@ -126,7 +126,7 @@ struct Config
    bool     btc;
    int      tempo;
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
-   bool     contra;   // em 1 e 5 min, entra contra quando o preço testa o canal e não rompe
+   bool     contra;   // entra contra quando o preço testa o canal e não rompe
    double   risco;
    int      maxops;
    double   maxperda;
@@ -458,10 +458,10 @@ int TemPosicao(const string s)
    return(r);
   }
 
-// Entrar contra vale só em 1 e 5 min, nos primeiros segundos da vela seguinte
-bool Contra(const int x,const int tempo)
+// Entrar contra vale em qualquer tempo, nos primeiros segundos da vela seguinte
+bool Contra(const int x)
   {
-   if(!cfg.contra || tempo>=15)
+   if(!cfg.contra)
       return(false);
    return((long)TimeTradeServer()-(long)mo[x].t[mo[x].n-1]<=15);
   }
@@ -507,7 +507,7 @@ void Cuida(const int x)
          if(!Fecha(t,0.0,"DeskBot rompimento",f))
             erro="fechar no rompimento contrário: "+f;
         }
-      else if(lado==0 && Contra(x,tempo) && abriu<mo[x].t[mo[x].n-1] && NaoRompeu(mo[x])==-d && !Fecha(t,0.0,"DeskBot contra",f))
+      else if(lado==0 && Contra(x) && abriu<mo[x].t[mo[x].n-1] && NaoRompeu(mo[x])==-d && !Fecha(t,0.0,"DeskBot contra",f))
          erro="fechar quando não rompeu: "+f;
      }
   }
@@ -658,14 +658,14 @@ void Procura(const int x,const string trava)
      }
    int d=Rompe(mo[x],q.bid);
    bool contra=false;
-   if(d==0 && Contra(x,at[x].tempo))
+   if(d==0 && Contra(x))
      {
       d=NaoRompeu(mo[x]);
       contra=d!=0;
      }
    if(d==0)
      {
-      at[x].motivo="esperando o rompimento";
+      at[x].motivo="esperando tocar o suporte ou a resistência";
       return;
      }
    long agora=(long)TimeTradeServer();

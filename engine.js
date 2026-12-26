@@ -66,11 +66,11 @@ function indicators(b){
 }
 // Canal da barra i: resistência = máxima e suporte = mínima das 20 velas anteriores (a própria barra fica de fora).
 function canal(b,i){let mx=-Infinity,mn=Infinity;for(let j=Math.max(0,i-CFG.k);j<i;j++){if(b[j].h>mx)mx=b[j].h;if(b[j].l<mn)mn=b[j].l}return{mx,mn}}
-// Rompimento, a única regra de entrada: preço acima da resistência compra (1), abaixo do suporte vende (-1).
+// Rompimento: preço acima da resistência compra (1), abaixo do suporte vende (-1).
 const rompe=(c,p)=>p>c.mx?1:p<c.mn?-1:0;
 // Refaz as operações como o robô: entra no toque, uma por vez, uma por lado em cada vela. Romper o outro lado fecha e inverte.
 // O custo entra na conta desde o começo, como no robô, que mede pelo preço de saída da corretora. Depois de andar 0,5R o stop vai para o lucro e segue 1R atrás. Dentro da vela, supõe abertura, extremo contrário, extremo a favor e fechamento.
-// contra (1 e 5 min): a vela que chega ao canal e fecha de volta dentro não rompeu; a seguinte abre contra o lado testado.
+// contra: a vela que chega ao canal e fecha de volta dentro não rompeu; a seguinte abre contra o lado testado.
 function naoRompeu(b,k){const c=canal(b,k),x=b[k];if(x.x||rompe(c,x.c))return 0;const u=x.h>=c.mx,d=x.l<=c.mn;return u===d?0:u?-1:1}
 function replay(b,q,asset,from=CFG.warm,to=b.length,contra=false){
   const tr=[];let T=null,st=-1,mx=0;
@@ -98,7 +98,7 @@ function stats(tr){
   return{n:c.length,wins:w.length,wr:c.length?w.length/c.length*100:0,exp:c.length?(gp-gl)/c.length:0,pf:gl?gp/gl:(gp?99:0),streak};
 }
 // Veredito para "agora", no preço ao vivo. idade = há quanto tempo o preço foi lido (ms).
-// Só o rompimento decide. vetos guarda apenas falta de mercado ou de preço, nunca opinião.
+// Só o canal decide: rompeu, a favor; tocou e não rompeu, contra. vetos guarda apenas falta de mercado ou de preço, nunca opinião.
 function verdict(b,asset,now,price,idade=0,step=9e5,extra=[],contra=false){
   const q=indicators(b),tr=replay(b,q,asset,CFG.warm,b.length,contra),st=stats(tr),n=b.length-1,i=n-1,C=canal(b,n);
   const last=tr[tr.length-1],open=last&&last.open?last:null,side=C.mx-price<=price-C.mn?1:-1,r=CFG.sl*q.atr[i];
