@@ -27,7 +27,7 @@ async function sessao(req:Request){const t=/^Bearer ([0-9a-f]{64})$/.exec(req.he
 async function garante(){await sql`insert into public.desk_robo(id,token_hash,cfg) values(1,${await sha(sorteia())},${sql.json(PADRAO)}) on conflict(id) do nothing`}
 // velas do MetaTrader do tempo pedido, a partir das que o app já tem
 async function velas(v:any){const m=+v?.m;if(![1,5,15,30,60,120,240,1440].includes(m))return null;const o:Record<string,number[][]>={};
-  await Promise.all(['XAU','BTC'].map(async k=>{const de=Math.max(0,Math.floor(+v[k]||0));o[k]=(await sql`select coalesce(json_agg(json_build_array(t,o,h,l,c,v) order by t),'[]') r from (select * from public.desk_mt where k=${k} and m=${m} and t>=${de} order by t desc limit 3000) z`)[0].r}));return{m,...o}}
+  await Promise.all(['XAU','BTC'].map(async k=>{const de=Math.max(0,Math.floor(+v[k]||0));o[k]=(await sql`select coalesce(json_agg(json_build_array(t,o,h,l,c,v) order by t),'[]') r from (select * from public.desk_mt where k=${k} and m=${m} and t>=${de} order by t desc limit 3000) z`)[0].r}));const f=(await sql`select k,max(t)%86400 r from public.desk_mt where m=1440 group by k`);return{m,...o,f:Object.fromEntries(f.map(x=>[x.k,+x.r]))}}
 async function ler(v?:any){const r=await lerRobo();if(v)r.velas=await velas(v);return r}
 async function lerRobo(){return(await sql`select json_build_object('robo',(select json_build_object('cfg',cfg,'estado',estado,'idade',extract(epoch from now()-visto)) from public.desk_robo where id=1),
   'ops',(select coalesce(json_agg(d),'[]') from (select d from public.desk_ops order by fechada desc limit 20) z),

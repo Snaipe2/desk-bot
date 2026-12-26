@@ -24,11 +24,11 @@ async function sql(query,ref=P.ref){const p=await chama('execute_sql',{project_i
   const m=/<untrusted-data-[^>]*>\s*\n([\s\S]*?)\n\s*<\/untrusted-data-/.exec(s||'');if(!m)throw Error('Resposta inesperada do Supabase');return JSON.parse(m[1])}
 const LER=`select json_build_object('senha',(select count(*) from public.desk_acesso),'robo',(select json_build_object('cfg',cfg,'estado',estado,'idade',extract(epoch from now()-visto)) from public.desk_robo where id=1),'ops',(select coalesce(json_agg(d),'[]') from (select d from public.desk_ops order by fechada desc limit 30) z),'cmds',(select coalesce(json_agg(c),'[]') from (select id,cmd,arg,ok,msg,feito is not null as feito,extract(epoch from now()-criado) as idade from public.desk_cmd order by id desc limit 5) c)) as r`;
 // velas do MetaTrader, só do que falta no gráfico
-const LERV=v=>`,'velas',json_build_object('m',${+v.m},${['XAU','BTC'].map(k=>`'${k}',(select coalesce(json_agg(json_build_array(t,o,h,l,c,v) order by t),'[]') from (select * from public.desk_mt where k='${k}' and m=${+v.m} and t>=${+v[k]||0} order by t desc limit 3000) z${k})`).join(',')})`;
+const LERV=v=>`,'velas',json_build_object('m',${+v.m},${['XAU','BTC'].map(k=>`'${k}',(select coalesce(json_agg(json_build_array(t,o,h,l,c,v) order by t),'[]') from (select * from public.desk_mt where k='${k}' and m=${+v.m} and t>=${+v[k]||0} order by t desc limit 3000) z${k})`).join(',')},'f',(select json_object_agg(k,f) from (select k,max(t)%86400 as f from public.desk_mt where m=1440 group by k) zf))`;
 let semMt=false;
 async function ler(){const n=++rodada,v=semMt?null:{m:TEMPOS[TF.indexOf(tempo())][0],...pedeVelas()};let r;
   if(W)r=await W.api({a:'ler',v});else try{r=(await sql(v?LER.replace(") as r",LERV(v)+") as r"):LER))[0]?.r}catch(e){if(!/desk_mt/.test(e.message))throw e;semMt=true;return ler()}
-  if(n!==rodada)return;if(r)r.ops=r.ops.filter(x=>x.tempo===undefined||TEMPOS.some(t=>t[0]===+x.tempo));D=r;lidoEm=Date.now();fase=r?.robo?'pronto':'codigo';msg='';const e=r?.robo?.estado;if(r?.velas&&e)velas(r.velas,+r.robo.idade,{XAU:e.vx||0,BTC:e.vb||0},e.corretora);avisa();acertaTempo()}
+  if(n!==rodada)return;if(r)r.ops=r.ops.filter(x=>x.tempo===undefined||TEMPOS.some(t=>t[0]===+x.tempo));D=r;lidoEm=Date.now();fase=r?.robo?'pronto':'codigo';msg='';const e=r?.robo?.estado;if(r?.velas&&e)velas(r.velas,+r.robo.idade,{XAU:e.vx||0,BTC:e.vb||0},e.corretora,Object.fromEntries((e.at||[]).map(x=>[x.k,x.s])));avisa();acertaTempo()}
 // Compara com a leitura anterior e avisa o que abriu e fechou
 function avisa(){const pos=D.robo?.estado?.pos||[],a=new Map(pos.map(x=>[x.id,x])),ops=new Set(D.ops.map(x=>x.id));
   if(visto){for(const[id,x]of a)if(!visto.a.has(id)){som?.();toast('Operação aberta',lado(x.lado)+' '+nome(x.k),x.lado>0?'up':'dn',tn(x.tempo)+' · entrada '+px(x.e)+' · lote '+fmt(x.lote));log('SNIPER','MT5 abriu '+lado(x.lado).toLowerCase()+' de '+nome(x.k)+' em '+px(x.e))}
@@ -109,6 +109,9 @@ let lendo=false;
 async function tique(){if(!mcp()||document.hidden||!P||ocupado||lendo||fase==='erro'||fase==='novo'||fase==='senha'||Date.now()<prox){if(fase==='pronto')desenha();return}
   lendo=true;prox=Date.now()+(Object.keys(fecha).length?2500:5e3);try{await ler();for(const k in fecha)if(Date.now()-fecha[k]>3e4||(k!=='*'&&!D.robo?.estado?.pos?.some(x=>x.id===k)))delete fecha[k]}
   catch(e){msg=e.message;if(e.senha)fase='senha';else if(e.fatal||!D)fase='erro';prox=Date.now()+2e4}lendo=false;desenha()}
+const velho=()=>D.robo.estado.vx===undefined;
 desenha();setInterval(tique,1000);
 // linhas da operação do MetaTrader no gráfico
-return{mudouTempo,jaLe:()=>{prox=0},contra:()=>!!{...PADRAO,...D?.robo?.cfg,...pend}.contra,linhas:a=>(D?.robo?.estado?.pos||[]).filter(p=>p.k===a.k&&D.robo.idade<120).flatMap(p=>[['MT5 '+lado(p.lado).toUpperCase(),p.e,'#eef1f4'],['MT5 STOP',p.sl,'#f23645'],...(+p.tam===3?[]:[['MT5 ALVO',p.tp,'#089981']])]).filter(x=>x[1]>0)}}
+return{mudouTempo,jaLe:()=>{prox=0},
+// por que o gráfico não está com as velas do MetaTrader
+falta:()=>fase==='lendo'?'espera':fase==='senha'?'senha':fase!=='pronto'||!D?.robo?.estado?'robo':D.robo.idade>=90?'fechado':velho()?'troca':'espera',contra:()=>!!{...PADRAO,...D?.robo?.cfg,...pend}.contra,linhas:a=>(D?.robo?.estado?.pos||[]).filter(p=>p.k===a.k&&D.robo.idade<120).flatMap(p=>[['MT5 '+lado(p.lado).toUpperCase(),p.e,'#eef1f4'],['MT5 STOP',p.sl,'#f23645'],...(+p.tam===3?[]:[['MT5 ALVO',p.tp,'#089981']])]).filter(x=>x[1]>0)}}

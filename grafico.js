@@ -3,8 +3,9 @@
 const Grafico=(()=>{
 const LC=window.LightweightCharts;if(!LC)return null;
 const UP='#089981',DN='#f23645',FUNDO='#131722',AZ='#2962ff',MM=[['e21','MM21','#7fe3ee',21],['e50','MM50','#f3b04b',50],['e200','MM200','#b58be0',200]];
-const TIPOS=[['velas','Velas'],['vazias','Velas vazias'],['barras','Barras'],['heikin','Heikin Ashi'],['linha','Linha'],['area','Área']];
-const PAD={v:3,mm:true,vol:true,rsi:false,zonas:true,ops:false,niv:false,bb:false,vwap:false,macd:false,atr:false,ses:false,dias:false,mxmn:false,ima:true,ag:true,igual:true,tipo:'velas',escala:'normal'};
+// cores do MetaTrader 5: fundo preto, vela de alta vazada, vela de baixa branca, contorno verde-limão
+const M5={v:'#00e600',b:'#ffffff',f:'#000000',g:'#5f6b7a66'},TIPOS=[['mt5','MetaTrader 5'],['velas','Velas'],['vazias','Velas vazias'],['barras','Barras'],['heikin','Heikin Ashi'],['linha','Linha'],['area','Área']];
+const PAD={v:4,mm:false,vol:true,rsi:false,zonas:false,can:false,ops:false,niv:false,bb:false,vwap:false,macd:false,atr:false,ses:false,dias:false,mxmn:false,ima:true,ag:false,igual:true,tipo:'mt5',escala:'normal'};
 let mtL=[],mtK='',ch,vela,vol,mms={},bb=[],vwap,sub={},marc,vb=[],ix=[],dp=[],linhas=[],vivoL=null,el,op,on,hover=null,chave='',ass='',ultV=null,ultP=0,plano='',caixas=[],niveis=[],dados=null,ex=null,ha=null,redesenha=()=>{};
 const pequeno=()=>el.clientWidth<500,EB=()=>pequeno()?6:9;
 /* ---------- velas à mostra ----------
@@ -129,10 +130,11 @@ function principal(){
   if(vela)ch.removeSeries(vela);linhas=[];mtL=[];mtK='';vivoL=null;
   const o={priceFormat:pf(),...semLinha,autoscaleInfoProvider:f=>{const r=f();if(r?.priceRange)for(const p of niveis){r.priceRange.minValue=Math.min(r.priceRange.minValue,p);r.priceRange.maxValue=Math.max(r.priceRange.maxValue,p)}return r}},t=on.tipo;
   vela=t==='linha'?ch.addSeries(LC.LineSeries,{...o,color:AZ,lineWidth:2}):t==='area'?ch.addSeries(LC.AreaSeries,{...o,lineColor:AZ,lineWidth:2,topColor:'#2962ff55',bottomColor:'#2962ff05'})
-    :t==='barras'?ch.addSeries(LC.BarSeries,{...o,upColor:UP,downColor:DN,thinBars:false}):ch.addSeries(LC.CandlestickSeries,{...o,upColor:UP,downColor:DN,borderUpColor:UP,borderDownColor:DN,wickUpColor:UP,wickDownColor:DN});
+    :t==='mt5'?ch.addSeries(LC.CandlestickSeries,{...o,upColor:M5.f,downColor:M5.b,borderUpColor:M5.v,borderDownColor:M5.v,wickUpColor:M5.v,wickDownColor:M5.v}):t==='barras'?ch.addSeries(LC.BarSeries,{...o,upColor:UP,downColor:DN,thinBars:false}):ch.addSeries(LC.CandlestickSeries,{...o,upColor:UP,downColor:DN,borderUpColor:UP,borderDownColor:DN,wickUpColor:UP,wickDownColor:DN});
+  {const m=t==='mt5',l={color:m?M5.g:'#f0f3fa0f',style:m?LC.LineStyle.Dotted:LC.LineStyle.Solid};ch.applyOptions({layout:{background:{color:m?M5.f:FUNDO},textColor:m?'#ffffff':'#b2b5be'},grid:{vertLines:l,horzLines:l}});el.parentElement.classList.toggle('m5',m)}
   vela.attachPrimitive(prim);marc=LC.createSeriesMarkers(vela,[]);
-  vivoL=vela.createPriceLine({price:0,color:UP,lineWidth:1,lineStyle:LC.LineStyle.Dotted,axisLabelVisible:false,title:''})}
-function abre(caixa,opt){el=caixa;op=opt;{const l=op.ler();on={...PAD,rsi:!pequeno(),...(l.v===3?l:l.v===2?{...l,v:3,ag:true}:{tipo:l.tipo||'velas',escala:l.escala||'normal'})}}if(!TIPOS.some(x=>x[0]===on.tipo))on.tipo='velas';
+  vivoL=vela.createPriceLine({price:0,color:UP,lineWidth:1,lineStyle:t==='mt5'?LC.LineStyle.Solid:LC.LineStyle.Dotted,axisLabelVisible:false,title:''})}
+function abre(caixa,opt){el=caixa;op=opt;{const l=op.ler();on={...PAD,...(l.v===4?l:{escala:l.escala||'normal'})}}if(!TIPOS.some(x=>x[0]===on.tipo))on.tipo='mt5';
   ch=LC.createChart(el,{autoSize:true,layout:{background:{color:FUNDO},textColor:'#b2b5be',fontFamily:'Inter,sans-serif',fontSize:12,panes:{separatorColor:'#2a2e39',separatorHoverColor:'#434651',enableResize:true}},
     grid:{vertLines:{color:'#f0f3fa0f'},horzLines:{color:'#f0f3fa0f'}},crosshair:{mode:LC.CrosshairMode.Normal,vertLine:{color:'#9598a1',labelBackgroundColor:'#363a45'},horzLine:{color:'#9598a1',labelBackgroundColor:'#363a45'}},
     rightPriceScale:{borderColor:'#2a2e39',scaleMargins:{top:.12,bottom:.2}},timeScale:{borderColor:'#2a2e39',timeVisible:true,secondsVisible:false,rightOffset:pequeno()?4:8,barSpacing:EB(),minBarSpacing:.8},
@@ -160,16 +162,16 @@ function aplica(){vol.applyOptions({visible:on.vol});for(const k in mms)mms[k].a
 const ema=(a,n)=>{const k=2/(n+1);let e=a[0];return a.map(x=>e=x*k+e*(1-k))};
 function extras(a){const c=a.v.q.c,b=a.bars,r={};
   if(on.bb){r.m=[];r.s=[];r.i=[];let s=0,q=0;const z=c[0];c.forEach((x,i)=>{x-=z;s+=x;q+=x*x;if(i>=20){const y=c[i-20]-z;s-=y;q-=y*y}if(i>=19){const m=s/20,d=2*Math.sqrt(Math.max(0,q/20-m*m));r.m[i]=m+z;r.s[i]=m+z+d;r.i[i]=m+z-d}})}
-  if(on.vwap&&a.k==='BTC'&&a.step<864e5){r.w=[];let d=null,pv=0,v=0;b.forEach((x,i)=>{const k=Math.floor(x.t/864e5);if(k!==d){d=k;pv=v=0}pv+=(x.h+x.l+x.c)/3*x.v;v+=x.v;r.w[i]=v?pv/v:undefined})}
+  if(on.vwap&&(a.k==='BTC'||a.mt)&&a.step<864e5){r.w=[];let d=null,pv=0,v=0;b.forEach((x,i)=>{const k=Math.floor(x.t/864e5);if(k!==d){d=k;pv=v=0}pv+=(x.h+x.l+x.c)/3*x.v;v+=x.v;r.w[i]=v?pv/v:undefined})}
   if(on.macd){const e=ema(c,12),l=ema(c,26);r.macd=e.map((x,i)=>x-l[i]);r.sinal=ema(r.macd,9)}
   return r}
 const fuso=()=>-new Date().getTimezoneOffset()*60;
 function pinta(a,now,preco){
   const o=a.bars,q=a.v?.q,n=o?.length||0;if(!q||q.c.length!==n)return;
-  const dia=a.step>=864e5,add=fuso()+(dia?43200:0),T=x=>x.t/1e3+add,k=a.k+a.tf+a.src,novo=k!==chave;dados=a;
+  const dia=a.step>=864e5,add=(a.mt?a.fuso:fuso())+(dia?43200:0),T=x=>x.t/1e3+add,k=a.k+a.tf+(a.mt?'MT':a.src),novo=k!==chave;dados=a;
   if(D.k!==a.k){D.k=a.k;D.l=op.lerD(a.k);D.sel=-1;D.novo=D.med=null;D.desf=[];op.mudou()}
   let s=0;for(let i=Math.max(0,n-80);i<n-1;i++)s+=o[i].c+o[i].h-o[i].l;
-  const as=[k,n,o[0].t,o[n-1].t,s.toFixed(3)].join(),amp=a.k==='XAU',t=on.tipo,simples=t==='linha'||t==='area',H=x=>({time:T(x),value:amp?x.h-x.l:x.v,color:x.c>=x.o?'#08998166':'#f2364566'});
+  const as=[k,n,o[0].t,o[n-1].t,s.toFixed(3)].join(),amp=a.k==='XAU'&&!a.mt,t=on.tipo,simples=t==='linha'||t==='area',H=x=>({time:T(x),value:amp?x.h-x.l:x.v,color:t==='mt5'?'#32cd32aa':x.c>=x.o?'#08998166':'#f2364566'});
   if(as!==ass)monta(a);const b=vb,m=b.length,L=b[m-1];
   const V=(x,i)=>{if(simples)return{time:T(x),value:x.c};let o=x.o,h=x.h,l=x.l,c=x.c;
     if(t==='heikin'){const p=ha[i-1];c=(x.o+x.h+x.l+x.c)/4;o=p?(p[0]+p[1])/2:(x.o+x.c)/2;h=Math.max(h,o,c);l=Math.min(l,o,c);ha[i]=[o,c]}
@@ -189,7 +191,7 @@ function pinta(a,now,preco){
     vela.setData(b.map(V));vol.setData(b.map(H));
     for(const[ser,f]of pares())ser.setData(b.map((_,i)=>f(i)));ultV=null;ultP=0;
     if(novo){hover=null;ch.priceScale('right').applyOptions({autoScale:true});agora()}}
-  if(preco!==ultP){ultP=preco;const c=preco;vela.update(V({...L,h:Math.max(L.h,c),l:Math.min(L.l,c),c},m-1));vol.update(H(L));vivoL.applyOptions({price:c,color:c>=L.o?UP:DN})}
+  if(preco!==ultP){ultP=preco;const c=preco;vela.update(V({...L,h:Math.max(L.h,c),l:Math.min(L.l,c),c},m-1));vol.update(H(L));vivoL.applyOptions({price:c,color:t==='mt5'?'#8a97a8':c>=L.o?UP:DN})}
   if(a.v!==ultV){ultV=a.v;ex=extras(a);for(const[ser,f]of pares())ser.update(f(m-1));
     // operações passadas da regra
     const M=[];if(on.ops)for(const x of a.v.tr.slice(-60)){const e=b[dp[x.i]];if(!e)continue;M.push({time:T(e),position:x.d>0?'belowBar':'aboveBar',shape:x.d>0?'arrowUp':'arrowDown',color:x.d>0?UP:DN,text:x.d>0?'C':'V'});
@@ -208,7 +210,7 @@ function pinta(a,now,preco){
 const agora=()=>{ch.timeScale().applyOptions({barSpacing:EB(),rightOffset:pequeno()?4:8});ch.timeScale().scrollToRealTime();ch.priceScale('right').applyOptions({autoScale:true})};
 return{abre,pinta,agora,MM,TIPOS,desenho,
   estado:()=>on,alterna(k){on[k]=!on[k];op.gravar(on);aplica();redesenha()},
-  define(k,v){on[k]=v;op.gravar(on);if(k==='tipo')principal();aplica()},
+  define(k,v){on[k]=v;op.gravar(on);if(k==='tipo')principal();aplica()},cor:()=>on.tipo==='mt5'?'#5f6b7a':'',
   cheio(f){ch.applyOptions({handleScroll:{vertTouchDrag:f}})},
   zoom(f){const t=ch.timeScale(),w=t.options().barSpacing;t.applyOptions({barSpacing:Math.min(60,Math.max(.8,w*f))})},
   // painéis de baixo: nome, topo e valores na vela i

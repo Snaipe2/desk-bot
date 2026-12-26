@@ -192,20 +192,23 @@ async function tickBTC(a){
    5 segundos; entre um envio e outro, a vela de agora acompanha o preço em tempo real, e o envio seguinte a corrige. */
 const MT={},ATIVOS=['XAU','BTC'],mt=k=>MT[k+S.tf]??={},RAST={XAU:[],BTC:[]},mtVivo=k=>{const m=mt(k);return m.bars?.length>=900&&m.ok&&Date.now()-m.h<9e4};let mapaMt={h:0};
 function pedeVelas(){const o={};for(const k of ATIVOS){const m=mt(k);o[k]=m.bars?.length>=900?m.bars.at(-1).t/1e3:0}return o}
-function velasMt(v,idade,mapa,corr){const f=Object.keys(TFS).find(x=>TFS[x].s===v.m*6e4);if(f!==S.tf)return;mapaMt={...mapa,h:Date.now()-idade*1e3};
+function velasMt(v,idade,mapa,corr,simb){const f=Object.keys(TFS).find(x=>TFS[x].s===v.m*6e4);if(f!==S.tf)return;mapaMt={...mapa,h:Date.now()-idade*1e3};
   for(const k of ATIVOS){const m=mt(k),nb=(v[k]||[]).map(x=>({t:x[0]*1e3,o:x[1],h:x[2],l:x[3],c:x[4],v:x[5]}));
     if(!m.bars){if(nb.length<900)continue;m.bars=nb}
     else if(!nb.length||nb[0].t>m.bars.at(-1).t){m.bars=null;continue} // buraco: pede tudo de novo
     else m.bars=m.bars.filter(b=>b.t<nb[0].t).concat(nb).slice(-5200);
-    m.corr=corr||'';m.ok=!!(mapa[k]>>Object.keys(TFS).indexOf(f)&1);m.h=Date.now()-idade*1e3;m.n=(m.n||0)+1;
+    m.corr=/^exness/i.test(corr)?'Exness':corr||'';m.s=simb?.[k]||'';{const f=v.f?.[k]||0,z=(86400-f)%86400;m.fuso=z>50400?z-86400:z}m.ok=!!(mapa[k]>>Object.keys(TFS).indexOf(f)&1);m.h=Date.now()-idade*1e3;m.n=(m.n||0)+1;
     // diferença entre a corretora e o preço em tempo real, no mesmo instante
     const r=RAST[k].reduce((a,x)=>!a||Math.abs(x.h-m.h)<Math.abs(a.h-m.h)?x:a,null),d=r&&Math.abs(r.h-m.h)<4e3?m.bars.at(-1).c-r.p:null;m.dif=d!==null&&Math.abs(d/r.p)<.01?d:null}}
 // Coloca as velas da corretora no gráfico; devolve true enquanto elas mandam
+const ABRIU=Date.now();
 function usaMt(a){const m=mt(a.k);if(!mtVivo(a.k)){
+    // ao abrir o app, dá tempo de o robô responder antes de mostrar outra fonte
+    if(!a.bars&&!a.run&&Date.now()-ABRIU<9e3&&robo?.falta()==='espera')return true;
     // acabou de trocar de tempo e o robô tem essas velas: espera por elas em vez de mostrar outra fonte
     const n=Date.now();if(!a.run&&n-S.troca<6e3&&n-mapaMt.h<6e4&&mapaMt[a.k]>>Object.keys(TFS).indexOf(S.tf)&1)return true;
     if(a.mt&&!a.run){a.mt=false;a.bars=a.v=a.an=a.zs=null;a.dif=null;a.sem=false;a.try=a.cand=0;log('CHIEF',a.k+': MetaTrader sem resposta, usando a fonte reserva');panels()}return a.mt}
-  if(a.run||a.mt&&a.mtn===m.n)return true;const era=a.mt;a.bars=m.bars.map(b=>({...b}));a.mt=true;a.mtn=m.n;a.price=a.bars.at(-1).c;a.at=a.visto=m.h;a.err='';a.stale=false;a.parado=0;a.imovel=false;a.nv=(a.nv||0)+1;
+  if(a.run||a.mt&&a.mtn===m.n)return true;const era=a.mt;a.bars=m.bars.map(b=>({...b}));a.mt=true;a.fuso=m.fuso||0;a.mtn=m.n;a.price=a.bars.at(-1).c;a.at=a.visto=m.h;a.err='';a.stale=false;a.parado=0;a.imovel=false;a.nv=(a.nv||0)+1;
   if(!era){a.v=a.an=a.zs=null;log('SCOUT',a.k+': velas da sua corretora')}
   const r=RAST[a.k].at(-1);if(r&&Date.now()-r.h<3e3)moveMt(a,r.p);compute(a);if(!S.busy&&a===cur())panels();return true}
 function moveMt(a,p){const m=mt(a.k);if(m.dif==null||a.k==='XAU'&&E.goldClosed(Date.now()))return false;return poe(a,Math.round((p+m.dif)*100)/100,Date.now())}
@@ -428,16 +431,16 @@ const view={lo:0,hi:0,p:0};let geo=null;
 // Gráfico profissional; se a biblioteca não carregar, vale o desenho simples abaixo
 let robo=null;const G=typeof Grafico==='undefined'?null:Grafico;
 // menus do gráfico: indicadores e ajustes, cada um com sua explicação curta
-const IND=[['mm','Médias 21, 50 e 200'],['bb','Bandas de Bollinger'],['vwap','VWAP do dia'],['vol','Volume'],['rsi','RSI'],['macd','MACD'],['atr','ATR (volatilidade)'],['ses','Sessões: Ásia, Londres e Nova York']],APP=[['zonas','Zonas de reação'],['niv','Stop e proteção de referência'],['ops','Operações da regra']],AJ=[['dias','Separar os dias'],['mxmn','Máxima e mínima da tela'],['ima','Ímã nos desenhos'],['ag','Agentes passeando no gráfico']],ESC=[['normal','Normal'],['log','Logarítmica'],['pct','Porcentagem']],CORES=['#2962ff','#f3b04b','#089981','#f23645','#e040fb','#d1d4dc'];
-let menu='';const ICO={'velas': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'vazias': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'barras': 'M8 4v16M4 8h4M8 16h4M17 6v12M14 10h3M17 14h3', 'heikin': 'M6 5v14M4 8h4v8H4zM12 3v14M10 6h4v8h-4zM18 6v14M16 9h4v8h-4z', 'linha': 'M3 17l6-7 4 4 8-9', 'area': 'M3 17l6-7 4 4 8-9v15H3z'},svg=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const IND=[['mm','Médias 21, 50 e 200'],['bb','Bandas de Bollinger'],['vwap','VWAP do dia'],['vol','Volume'],['rsi','RSI'],['macd','MACD'],['atr','ATR (volatilidade)'],['ses','Sessões: Ásia, Londres e Nova York']],APP=[['can','Suporte e resistência'],['zonas','Zonas de reação'],['niv','Stop e proteção de referência'],['ops','Operações da regra']],AJ=[['dias','Separar os dias'],['mxmn','Máxima e mínima da tela'],['ima','Ímã nos desenhos'],['ag','Agentes passeando no gráfico']],ESC=[['normal','Normal'],['log','Logarítmica'],['pct','Porcentagem']],CORES=['#2962ff','#f3b04b','#089981','#f23645','#e040fb','#d1d4dc'];
+let menu='';const ICO={'mt5':'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z','velas': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'vazias': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'barras': 'M8 4v16M4 8h4M8 16h4M17 6v12M14 10h3M17 14h3', 'heikin': 'M6 5v14M4 8h4v8H4zM12 3v14M10 6h4v8h-4zM18 6v14M16 9h4v8h-4z', 'linha': 'M3 17l6-7 4 4 8-9', 'area': 'M3 17l6-7 4 4 8-9v15H3z'},svg=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 // barra de desenho: aberta no computador, fechada no celular para o gráfico ocupar a tela toda
 let lapis=store.get('lapis',innerWidth>=700);
-if(G)try{$('chart').hidden=true;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=false;G.abre($('pro'),{mt5:a=>[...(a.v?[['RESISTÊNCIA',a.v.canal.mx,'#7ea2ff'],['SUPORTE',a.v.canal.mn,'#7ea2ff']]:[]),...(robo?.linhas(a)||[])],fmt,fechado:E.goldClosed,nome:a=>C[a.k].name+', '+a.tf,mudou:()=>desenhos(),lerD:k=>{const l=store.get('des.'+k,[]);return Array.isArray(l)?l:[]},gravarD:(k,l)=>store.set('des.'+k,l),mostra:a=>S.shown[a.k],legenda:()=>legenda(),ler:()=>store.get('graf',{}),gravar:v=>store.set('graf',v)});ferr()}
+if(G)try{$('chart').hidden=true;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=false;G.abre($('pro'),{mt5:a=>[...(a.v&&G.estado().can?[['RESISTÊNCIA',a.v.canal.mx,'#7ea2ff'],['SUPORTE',a.v.canal.mn,'#7ea2ff']]:[]),...(robo?.linhas(a)||[])],fmt,fechado:E.goldClosed,nome:a=>C[a.k].name+', '+a.tf,mudou:()=>desenhos(),lerD:k=>{const l=store.get('des.'+k,[]);return Array.isArray(l)?l:[]},gravarD:(k,l)=>store.set('des.'+k,l),mostra:a=>S.shown[a.k],legenda:()=>legenda(),ler:()=>store.get('graf',{}),gravar:v=>store.set('graf',v)});ferr()}
 catch(e){G.falhou=true;$('chart').hidden=false;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=true}
 const pro=()=>G&&!G.falhou;
-function ferr(){const on=G.estado(),mudo=k=>k==='vwap'&&(cur().k==='XAU'||S.tf==='1D');
+function ferr(){const on=G.estado(),mudo=k=>k==='vwap'&&(cur().k==='XAU'&&!cur().mt||S.tf==='1D');
   {const t=G.TIPOS.find(x=>x[0]===on.tipo);$('mTipo').innerHTML=svg(ICO[t[0]]);$('mTipo').setAttribute('aria-label','Tipo de gráfico: '+t[1]);$('mTipo').title=t[1]}$('dBar').hidden=!lapis;$('mDes').setAttribute('aria-pressed',lapis);$('cv').classList.toggle('lapis',lapis);for(const[i,m]of[['mTipo','tipo'],['mInd','ind'],['mEsc','aj']])$(i).setAttribute('aria-expanded',menu===m);
-  $('gMenu').hidden=!menu;const liga=l=>l.map(([k,n])=>`<button role="switch" aria-checked="${on[k]&&!mudo(k)}" data-g="${k}"${mudo(k)?' disabled':''}><span>${k==='vol'&&cur().k==='XAU'?'Amplitude da vela':n}${mudo(k)?'<small>'+(S.tf==='1D'?'Só em tempos menores que 1 dia':'O ouro à vista não tem volume público')+'</small>':''}</span></button>`).join(''),
+  $('gMenu').hidden=!menu;const liga=l=>l.map(([k,n])=>`<button role="switch" aria-checked="${on[k]&&!mudo(k)}" data-g="${k}"${mudo(k)?' disabled':''}><span>${k==='vol'&&cur().k==='XAU'&&!cur().mt?'Amplitude da vela':n}${mudo(k)?'<small>'+(S.tf==='1D'?'Só em tempos menores que 1 dia':'O ouro à vista não tem volume público')+'</small>':''}</span></button>`).join(''),
     um=(c,l)=>l.map(([k,n])=>`<button role="radio" aria-checked="${on[c]===k}" data-c="${c}" data-v="${k}"><span>${n}</span></button>`).join('');
   $('gMenu').innerHTML=menu==='tipo'?G.TIPOS.map(([k,n])=>`<button role="radio" aria-checked="${on.tipo===k}" data-c="tipo" data-v="${k}"><span>${svg(ICO[k])}${n}</span></button>`).join(''):menu==='ind'?'<h3>Indicadores</h3>'+liga(IND)+'<h3>Do Desk Bot</h3>'+liga(APP):menu==='aj'?'<h3>Zoom</h3><div class="zz"><button data-z="0.77">Afastar</button><button data-z="1.3">Aproximar</button></div><h3>Escala de preço</h3>'+um('escala',ESC)+'<h3>Mostrar</h3>'+liga(AJ):'';
   desenhos()}
@@ -446,11 +449,13 @@ function desenhos(){const d=G.desenho.estado,on=G.estado();
   for(const b of $('dBar').children){if(b.dataset.d!==undefined)b.setAttribute('aria-pressed',b.dataset.d===d.ferr);const a=b.dataset.a;
     if(a==='ima')b.setAttribute('aria-pressed',on.ima);if(a==='oculta')b.setAttribute('aria-pressed',d.oculto);if(a==='desfaz')b.disabled=!d.desf;if(a==='limpa'||a==='oculta')b.disabled=!d.n}
   $('dSel').hidden=!d.ferr&&!d.sel;$('dSel').innerHTML=d.ferr?`<span>${d.meio?'Agora toque no segundo ponto':DICA[d.ferr]}</span><button data-x="larga">Cancelar</button>`:d.sel?CORES.map((c,i)=>`<button class="cor" data-cor="${c}" aria-label="Cor ${i+1}" aria-pressed="${c===d.sel.c}" style="--c:${c}"></button>`).join('')+'<button data-x="apaga">Apagar</button>':''}
+const MTF={'1m':'M1','5m':'M5','15m':'M15','30m':'M30','1h':'H1','2h':'H2','4h':'H4','1D':'Daily'};
 // Valores da vela sob a mira, ou da última
 function legenda(){const a=cur(),v=a.v;if(!v||!pro())return;const i=G.hover??a.bars.length-1,q=v.q,[b,ant,ult]=G.barra();if(!b)return;
   const c=ult?a.price:b.c,va=ant?(c/ant.c-1)*100:0,cor=c>=b.o?'up':'dn',min=b.n>1?b.n*a.step/6e4:0;
   const E0=G.extra(),on=G.estado(),pq=$('cv').clientWidth<500;
-  const h=`<div>${G.hover===null?'':quando(a,b.t)+' '}${[['A',b.o],['M',Math.max(b.h,c)],['m',Math.min(b.l,c)],['F',c]].map(([n,x])=>`<span class="o">${n} <b class="${cor}">${px(x)}</b></span>`).join(' ')} ${pq&&G.hover===null?'':`<span class="o"><b class="${va>=0?'up':'dn'}">${va>=0?'+':'−'}${fmt(Math.abs(va))}%</b></span>`}${min?` <span>vela de ${min>=1440?fmt(min/1440,0)+' d':min>=60?fmt(min/60,0)+' h':fmt(min,0)+' min'}</span>`:''}</div>`
+  const MF=a.mt&&(mt(a.k).s||a.k),hq=a.mt&&(d=>d.toLocaleString('pt-BR',{timeZone:'UTC',day:'2-digit',month:'2-digit',...(a.step>=864e5?{year:'numeric'}:{hour:'2-digit',minute:'2-digit'})}))(new Date(b.t+a.fuso*1e3));
+  const h=(MF?`<div><b class="nm">${esc(MF)}, ${MTF[a.tf]}</b> <span>horário do MetaTrader</span></div>`:'')+`<div>${G.hover===null?'':(hq||quando(a,b.t))+' '}${[['A',b.o],['M',Math.max(b.h,c)],['m',Math.min(b.l,c)],['F',c]].map(([n,x])=>`<span class="o">${n} <b class="${cor}">${px(x)}</b></span>`).join(' ')} ${pq&&G.hover===null?'':`<span class="o"><b class="${va>=0?'up':'dn'}">${va>=0?'+':'−'}${fmt(Math.abs(va))}%</b></span>`}${min?` <span>vela de ${min>=1440?fmt(min/1440,0)+' d':min>=60?fmt(min/60,0)+' h':fmt(min,0)+' min'}</span>`:''}</div>`
     +(G.estado().mm?'<div>'+G.MM.map(([k,n,co])=>q[k][i]===undefined?'':`<span style="color:${co}">${pq?n.slice(2):n} ${px(q[k][i])}</span>`).join(' ')+'</div>':'')
     +(on.bb&&E0.m?.[i]?`<div><span style="color:#7ea2ff">BB 20 2 ${px(E0.s[i])} ${px(E0.m[i])} ${px(E0.i[i])}</span></div>`:'')+(E0.w?.[i]?`<div><span style="color:#e98bfb">VWAP ${px(E0.w[i])}</span></div>`:'');
   const sb=G.paineis(i).map(p=>`<div style="top:${p.y+3}px">${p.nome} ${p.v.map(([v,c,d])=>v===undefined?'':`<b style="color:${c}">${fmt(v,d)}</b>`).join(' ')}</div>`).join('');if(legenda.s!==sb)$('subs').innerHTML=legenda.s=sb;
@@ -458,13 +463,13 @@ function legenda(){const a=cur(),v=a.v;if(!v||!pro())return;const i=G.hover??a.b
 function drawPro(now){const a=cur();geo=null;$('vazio').hidden=!!a.v;
   if(!a.v){$('vazio').textContent=a.err?'Sem dados deste ativo':'Carregando velas…';$('pro').style.visibility='hidden';$('leg').textContent=legenda.h='';$('subs').textContent=legenda.s='';$('conta').hidden=true;return}
   $('pro').style.visibility='';
-  const k=a.k+a.tf+a.src;view.k=k;view.p=a.price; // sem animação: o preço pula na hora, como no MetaTrader
+  fonteTxt(a);const k=a.k+a.tf+a.src;view.k=k;view.p=a.price; // sem animação: o preço pula na hora, como no MetaTrader
   const tx=px(a.price);if($('cPrice').textContent!==tx){$('cPrice').textContent=tx;$('cPrice').className='num '+(a.price>=a.bars.at(-1).o?'up':'dn')}
   G.pinta(a,now,view.p);legenda();
   const N=50,n=a.bars.length,W=G.larg();geo={N,W,x:i=>G.x(n-N+i)??W/2,y:p=>G.y(p)??100};
   // preço e tempo até a vela fechar, numa caixa só no eixo
   const y=G.y(view.p),t=Math.max(0,Math.ceil((abre(a)+a.step-Date.now())/1e3)),z=x=>String(x).padStart(2,'0'),el=$('conta'),fech=a.k==='XAU'&&E.goldClosed(Date.now());
-  el.hidden=y===null||y<0||y>G.alt()-8;if(!el.hidden){const s=px(view.p)+(fech?'':'\n'+(t>=3600?(t/3600|0)+':'+z((t%3600)/60|0)+':'+z(t%60):z(t/60|0)+':'+z(t%60)));if(el.textContent!==s)el.textContent=s;el.style.transform=`translateY(${y-9}px)`;el.style.width=$('pro').clientWidth-W-1+'px';el.style.background=a.price>=a.bars.at(-1).o?'#089981':'#f23645'}
+  el.hidden=y===null||y<0||y>G.alt()-8;if(!el.hidden){const s=px(view.p)+(fech?'':'\n'+(t>=3600?(t/3600|0)+':'+z((t%3600)/60|0)+':'+z(t%60):z(t/60|0)+':'+z(t%60)));if(el.textContent!==s)el.textContent=s;el.style.transform=`translateY(${y-9}px)`;el.style.width=$('pro').clientWidth-W-1+'px';el.style.background=G.cor()||(a.price>=a.bars.at(-1).o?'#089981':'#f23645')}
   $('gAgora').hidden=!G.longe();$('gAgora').style.right=$('pro').clientWidth-W+10+'px';
 }
 let fk='';function ferr2(a){if(fk!==a.k+a.tf){fk=a.k+a.tf;ferr()}}
@@ -529,6 +534,10 @@ function drawFonte(a){
   $('fonT').textContent='Reserva, enquanto o seu MetaTrader não manda as velas. '+(FONTE==='BN'?'Histórico da Binance, continuado ao vivo pela Crypto.com. Sem cota diária.'+(a.k==='XAU'?' Ouro em preço de futuro.':'')
     :!tdLivre()?'Twelve Data: '+msgCota()+'. Até lá, o app segue sem ele, com a Crypto.com ao vivo.':!a.bars?'Buscando histórico do Twelve Data.'
     :a.sem?'Twelve Data não respondeu ainda. Por enquanto, uso Binance e Crypto.com.':a.k==='XAU'?'Ouro à vista do Twelve Data, com a Crypto.com entre as consultas. Hoje: '+cota().n+' consultas neste aparelho.':'Histórico do Twelve Data, preço ao vivo da Crypto.com. Hoje: '+cota().n+' consultas neste aparelho.')}
+// De onde vêm as velas, sempre à vista: verde = corretora do usuário, amarelo = fonte reserva
+const FALTA={senha:'Entre com a senha para ver o gráfico do seu MetaTrader',robo:'Conecte o robô para ver o gráfico do seu MetaTrader',fechado:'MetaTrader fechado ou sem internet. Abra para voltar ao gráfico dele',troca:'Troque pelo robô novo para ver o gráfico do seu MetaTrader',espera:'Buscando as velas do seu MetaTrader'};
+function fonteTxt(a){const m=mt(a.k),el=$('cFonte'),f=a.mt?'':robo?.falta()||'espera',t=a.mt?(m.corr||'Sua corretora')+' · MetaTrader 5':'Fonte reserva, não é o seu MetaTrader';
+  if(el.textContent!==t)el.textContent=t;el.className=a.mt?'real':'reserva';const n=$('naoMt'),x=f?FALTA[f]:'';n.hidden=!x;if(n.textContent!==x)n.textContent=x}
 function panels(){
   const a=cur(),v=a.v;drawFonte(a);
   $('pairs').innerHTML=Object.values(ativos()).map(z=>{const s=z.bars?.slice(-30).map(b=>b.c)||[],lo=Math.min(...s),hi=Math.max(...s);
@@ -541,7 +550,7 @@ function panels(){
   $('cState').hidden=a.k==='XAU'&&E.goldClosed(Date.now());$('cState').textContent=a.k==='XAU'&&E.goldClosed(Date.now())?'mercado fechado':v.action==='ENTRAR'?'entrada ao vivo':'procurando entrada';
   if(pro()){ferr2(a);$('ohlc').textContent='';const r=Date.now()-864e5,b0=a.bars.find(b=>b.t>=(a.step>=864e5?L.t:r))||a.bars[0],d=a.price-b0.o;
     $('cVar').textContent=(d>=0?'+':'−')+fmt(Math.abs(d))+' ('+(d>=0?'+':'−')+fmt(Math.abs(d/b0.o*100))+'%) 24 h';$('cVar').className='num '+(d>=0?'up':'dn');
-    $('cFonte').textContent=a.mt?(mt(a.k).corr||'sua corretora')+', do seu MetaTrader':a.k==='BTC'?'Crypto.com':a.sem||a.src==='BN'?'futuro de ouro':a.fonte===TD?'à vista, Twelve Data':'futuro ajustado ao à vista';if(aoVivo(a.k))$('cFonte').textContent+=' · tempo real'}else $('ohlc').textContent=`A ${px(L.o)}  M ${px(L.h)}  m ${px(L.l)}`;
+    fonteTxt(a)}else $('ohlc').textContent=`A ${px(L.o)}  M ${px(L.h)}  m ${px(L.l)}`;
   
   const M=soma(a,mes()),ini=curve(a)[0].t,nomeMes=($('pfRange').textContent=tfn()+' · '+dm(ini)+' a '+dm(Date.now()),new Date().toLocaleDateString('pt-BR',{month:'long'}));
   $('pdm').innerHTML=[['Hoje',soma(a,hoje())],['Mês de '+nomeMes+(ini>mes()?' (desde '+dm(ini)+')':''),M]].map(([t,z])=>`<div><span>${t}</span><b class="${!z.n?'':z.r>=0?'up':'dn'}">${z.n?sg(z.r):usd(0)}</b><small>${z.n?`Com lucro (${z.tp}) <i class="up">${sg(z.g)}</i><br>Com perda (${z.sl}) <i class="dn">${usd(z.p)}</i>`:'Nenhuma operação fechada'}</small></div>`).join('');
@@ -667,6 +676,8 @@ let vez=0;function idle(){const a=cur();
   if(!document.hidden&&!S.busy&&a?.v&&flyers.size<2&&!(pro()&&(!G.estado().ag||G.desenho.estado.ferr))){
     const R=leituras(a),x=R[vez%R.length];vez++;visit(x,1700);$('deskMsg').textContent=x[0]+' / '+x[1];$('deskMsg').style.color=acol[x[0]];
     if(x[0]==='CHIEF')log('CHIEF',a.k==='XAU'&&E.goldClosed(Date.now())?'Ouro fechado: revisão das últimas velas':a.k+': '+faltaTxt(a.v).toLowerCase())}
+  // gráfico limpo: os agentes trabalham na mesa, sem cobrir as velas
+  else if(!document.hidden&&!S.busy&&a?.v&&pro()&&!G.estado().ag){const R=leituras(a),x=R[vez%R.length],el=$('ag-'+x[0]);vez++;for(const o of $('desk').querySelectorAll('.le'))o.classList.remove('le');el.classList.add('le');$('deskMsg').textContent=x[0]+' / '+x[1];$('deskMsg').style.color=acol[x[0]]}
   setTimeout(idle,1500)}
 /* ---------- mercado aberto ou fechado ---------- */
 const falta=ms=>{const m=Math.max(1,Math.ceil(ms/6e4)),d=m/1440|0,h=(m%1440)/60|0;return d?d+' d '+h+' h':h?h+' h '+m%60+' min':m+' min'};
@@ -681,6 +692,7 @@ $('somZ').onclick=async()=>{ZN.on=!ZN.on;store.set('somZona',ZN.on);if(ZN.on){aw
 $('alOk').onclick=e=>{e.stopPropagation();paraAlarme()};
 for(const t of['click','keydown'])addEventListener(t,e=>{if(!e.target.closest?.('#somB,#somZ,#alOk')&&!somOn())ligaSom()},true);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(AL.ctx){AL.ctx.resume().catch(()=>{});acordada()}loop()}});
+$('naoMt').onclick=()=>{$('robo').scrollIntoView({behavior:calm?'auto':'smooth',block:'start'});$('robo').querySelector('[data-m=senha]')?.focus({preventScroll:true})};
 $('go').onclick=analyze;$('again').onclick=replayEq;
 $('pairs').onclick=e=>{const b=e.target.closest('button');if(!b||S.busy)return;S.sel=b.dataset.k;store.set('sel',S.sel);$('card').hidden=$('shield').hidden=true;replayEq();panels();tabs();drawMercado();$('pairs').querySelector(`[data-k="${CSS.escape(S.sel)}"]`).focus()};
 $('fonT').addEventListener('change',e=>{const v=e.target.value.trim();if(e.target.id!=='tdK'||!/^\w{16,64}$/.test(v))return;W.poeTd(v);for(const f in TFS)for(const k in TA[f])TA[f][k].tdT=0;$('fonT').textContent='';panels();loop()});
