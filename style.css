@@ -117,3 +117,6 @@ table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:ta
 #naoMt{display:block;width:100%;border:0;border-radius:0;background:#3a2c10;color:#ffd591;font:600 13px/1.4 Inter,sans-serif;padding:9px 12px;text-align:left;cursor:pointer}#naoMt[hidden]{display:none}
 #cv.m5{background:#000}#cv.m5 #leg,#cv.m5 #subs{color:#c9d1da}#leg .nm{color:#fff;font-weight:600}
 .ag.le .sl{animation:le 1.2s ease-in-out}.ag.le small{text-decoration:underline;text-underline-offset:3px}@keyframes le{0%,100%{transform:none}35%{transform:translateY(-9px) scale(1.12)}70%{transform:translateY(2px)}}@media(prefers-reduced-motion:reduce){.ag.le .sl{animation:none}}
+/* os agentes passeiam sem tapar as velas */
+#fly .ball{opacity:.8}@media(max-width:700px){#fly>div{width:28px}#fly .ball{--s:28px}#fly em{top:32px}}
+#logica{display:flex;flex-wrap:wrap;gap:3px 14px;padding:7px 12px;border-top:1px solid #2a2e39;font-size:12.5px;line-height:1.45;color:#c9d1da}#logica[hidden]{display:none}#logica b{font-weight:600}#logica .up{color:#2fc4ab}#logica .dn{color:#ff5d69}#logica i{display:inline-block;width:12px;height:2px;background:var(--c);vertical-align:middle;margin-right:5px}#logica i.q{width:8px;height:8px}

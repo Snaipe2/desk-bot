@@ -113,5 +113,8 @@ const velho=()=>D.robo.estado.vx===undefined;
 desenha();setInterval(tique,1000);
 // linhas da operação do MetaTrader no gráfico
 return{mudouTempo,jaLe:()=>{prox=0},
+// entradas e saídas reais do robô neste ativo e tempo
+feitas:a=>{const k=x=>x.k||(/BTC|XBT/i.test(x.s)?'BTC':'XAU'),m=a.step/6e4,l=[];if(!D?.robo)return l;for(const x of D.robo.estado?.pos||[])if(k(x)===a.k&&+x.tempo===m)l.push({t:x.t*1e3,d:x.lado,n:x.lado>0?'C':'V'});
+  for(const x of D.ops.slice(0,5))if(k(x)===a.k&&+x.tempo===m)l.push({t:x.ab*1e3,d:x.lado,n:x.lado>0?'C':'V'},{t:x.fe*1e3,d:-x.lado,n:sin(x.lucro)});return l},
 // por que o gráfico não está com as velas do MetaTrader
 falta:()=>fase==='lendo'?'espera':fase==='senha'?'senha':fase!=='pronto'||!D?.robo?.estado?'robo':D.robo.idade>=90?'fechado':velho()?'troca':'espera',contra:()=>!!{...PADRAO,...D?.robo?.cfg,...pend}.contra,linhas:a=>(D?.robo?.estado?.pos||[]).filter(p=>p.k===a.k&&D.robo.idade<120).flatMap(p=>[['MT5 '+lado(p.lado).toUpperCase(),p.e,'#eef1f4'],['MT5 STOP',p.sl,'#f23645'],...(+p.tam===3?[]:[['MT5 ALVO',p.tp,'#089981']])]).filter(x=>x[1]>0)}}

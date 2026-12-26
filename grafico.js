@@ -5,8 +5,8 @@ const LC=window.LightweightCharts;if(!LC)return null;
 const UP='#089981',DN='#f23645',FUNDO='#131722',AZ='#2962ff',MM=[['e21','MM21','#7fe3ee',21],['e50','MM50','#f3b04b',50],['e200','MM200','#b58be0',200]];
 // cores do MetaTrader 5: fundo preto, vela de alta vazada, vela de baixa branca, contorno verde-limão
 const M5={v:'#00e600',b:'#ffffff',f:'#000000',g:'#5f6b7a66'},TIPOS=[['mt5','MetaTrader 5'],['velas','Velas'],['vazias','Velas vazias'],['barras','Barras'],['heikin','Heikin Ashi'],['linha','Linha'],['area','Área']];
-const PAD={v:4,mm:false,vol:true,rsi:false,zonas:false,can:false,ops:false,niv:false,bb:false,vwap:false,macd:false,atr:false,ses:false,dias:false,mxmn:false,ima:true,ag:false,igual:true,tipo:'mt5',escala:'normal'};
-let mtL=[],mtK='',ch,vela,vol,mms={},bb=[],vwap,sub={},marc,vb=[],ix=[],dp=[],linhas=[],vivoL=null,el,op,on,hover=null,chave='',ass='',ultV=null,ultP=0,plano='',caixas=[],niveis=[],dados=null,ex=null,ha=null,redesenha=()=>{};
+const PAD={v:5,mm:false,vol:true,rsi:false,zonas:false,can:true,ops:true,niv:false,bb:false,vwap:false,macd:false,atr:false,ses:false,dias:false,mxmn:false,ima:true,ag:true,igual:true,tipo:'mt5',escala:'normal'};
+let mtL=[],mtK='',ch,vela,vol,mms={},bb=[],can=[],vwap,sub={},marc,vb=[],ix=[],dp=[],linhas=[],vivoL=null,el,op,on,hover=null,chave='',ass='',ultV=null,ultP=0,plano='',caixas=[],niveis=[],dados=null,ex=null,ha=null,redesenha=()=>{};
 const pequeno=()=>el.clientWidth<500,EB=()=>pequeno()?6:9;
 /* ---------- velas à mostra ----------
    Como no TradingView: período sem nenhum negócio não vira vela. E o trecho antigo, que só existe em velas maiores,
@@ -134,7 +134,7 @@ function principal(){
   {const m=t==='mt5',l={color:m?M5.g:'#f0f3fa0f',style:m?LC.LineStyle.Dotted:LC.LineStyle.Solid};ch.applyOptions({layout:{background:{color:m?M5.f:FUNDO},textColor:m?'#ffffff':'#b2b5be'},grid:{vertLines:l,horzLines:l}});el.parentElement.classList.toggle('m5',m)}
   vela.attachPrimitive(prim);marc=LC.createSeriesMarkers(vela,[]);
   vivoL=vela.createPriceLine({price:0,color:UP,lineWidth:1,lineStyle:t==='mt5'?LC.LineStyle.Solid:LC.LineStyle.Dotted,axisLabelVisible:false,title:''})}
-function abre(caixa,opt){el=caixa;op=opt;{const l=op.ler();on={...PAD,...(l.v===4?l:{escala:l.escala||'normal'})}}if(!TIPOS.some(x=>x[0]===on.tipo))on.tipo='mt5';
+function abre(caixa,opt){el=caixa;op=opt;{const l=op.ler();on={...PAD,...(l.v===5?l:l.v===4?{...l,v:5,can:true,ops:true,ag:true}:{escala:l.escala||'normal'})}}if(!TIPOS.some(x=>x[0]===on.tipo))on.tipo='mt5';
   ch=LC.createChart(el,{autoSize:true,layout:{background:{color:FUNDO},textColor:'#b2b5be',fontFamily:'Inter,sans-serif',fontSize:12,panes:{separatorColor:'#2a2e39',separatorHoverColor:'#434651',enableResize:true}},
     grid:{vertLines:{color:'#f0f3fa0f'},horzLines:{color:'#f0f3fa0f'}},crosshair:{mode:LC.CrosshairMode.Normal,vertLine:{color:'#9598a1',labelBackgroundColor:'#363a45'},horzLine:{color:'#9598a1',labelBackgroundColor:'#363a45'}},
     rightPriceScale:{borderColor:'#2a2e39',scaleMargins:{top:.12,bottom:.2}},timeScale:{borderColor:'#2a2e39',timeVisible:true,secondsVisible:false,rightOffset:pequeno()?4:8,barSpacing:EB(),minBarSpacing:.8},
@@ -142,12 +142,14 @@ function abre(caixa,opt){el=caixa;op=opt;{const l=op.ler();on={...PAD,...(l.v===
   vol=ch.addSeries(LC.HistogramSeries,{priceScaleId:'vol',...semLinha,priceFormat:{type:'volume'}});ch.priceScale('vol').applyOptions({scaleMargins:{top:.84,bottom:0}});
   const fio=(color,lineWidth=1,x)=>ch.addSeries(LC.LineSeries,{priceFormat:pf(),color,lineWidth,...semLinha,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null,...x});
   bb=[fio('#2962ffcc'),fio('#ff6d00bb'),fio('#2962ffcc')];vwap=fio('#e040fb',2);
+  // o canal da regra, vela a vela: em cima a resistência, embaixo o suporte das 20 velas anteriores
+  can=['#ff9f43','#4da3ff'].map(c=>fio(c,1,{lineType:LC.LineType.WithSteps}));
   for(const[k,,c]of MM)mms[k]=fio(c);
   principal();
   ch.subscribeCrosshairMove(p=>{const i=p.logical;hover=p.point&&p.time!==undefined&&dados&&i>=0&&i<vb.length?i:null;op.legenda(hover)});
   ligaDesenho();aplica()}
 const SUB=[['rsi','RSI 14'],['macd','MACD 12 26 9'],['atr','ATR 14']];
-function aplica(){vol.applyOptions({visible:on.vol});for(const k in mms)mms[k].applyOptions({visible:on.mm});for(const s of bb)s.applyOptions({visible:on.bb});
+function aplica(){vol.applyOptions({visible:on.vol});for(const k in mms)mms[k].applyOptions({visible:on.mm});for(const s of bb)s.applyOptions({visible:on.bb});for(const s of can)s.applyOptions({visible:on.can});
   ch.priceScale('right').applyOptions({mode:LC.PriceScaleMode[{log:'Logarithmic',pct:'Percentage'}[on.escala]||'Normal']});
   if(SUB.some(([k])=>!!sub[k]!==on[k])){
     for(const k in sub){for(const s of sub[k])ch.removeSeries(s)}sub={};let p=1;
@@ -161,6 +163,7 @@ function aplica(){vol.applyOptions({visible:on.vol});for(const k in mms)mms[k].a
 /* ---------- indicadores só do gráfico ---------- */
 const ema=(a,n)=>{const k=2/(n+1);let e=a[0];return a.map(x=>e=x*k+e*(1-k))};
 function extras(a){const c=a.v.q.c,b=a.bars,r={};
+  if(on.can){r.cx=[];r.cn=[];for(let i=20;i<b.length;i++){let x=-Infinity,n=Infinity;for(let j=i-20;j<i;j++){if(b[j].h>x)x=b[j].h;if(b[j].l<n)n=b[j].l}r.cx[i]=x;r.cn[i]=n}}
   if(on.bb){r.m=[];r.s=[];r.i=[];let s=0,q=0;const z=c[0];c.forEach((x,i)=>{x-=z;s+=x;q+=x*x;if(i>=20){const y=c[i-20]-z;s-=y;q-=y*y}if(i>=19){const m=s/20,d=2*Math.sqrt(Math.max(0,q/20-m*m));r.m[i]=m+z;r.s[i]=m+z+d;r.i[i]=m+z-d}})}
   if(on.vwap&&(a.k==='BTC'||a.mt)&&a.step<864e5){r.w=[];let d=null,pv=0,v=0;b.forEach((x,i)=>{const k=Math.floor(x.t/864e5);if(k!==d){d=k;pv=v=0}pv+=(x.h+x.l+x.c)/3*x.v;v+=x.v;r.w[i]=v?pv/v:undefined})}
   if(on.macd){const e=ema(c,12),l=ema(c,26);r.macd=e.map((x,i)=>x-l[i]);r.sinal=ema(r.macd,9)}
@@ -182,7 +185,7 @@ function pinta(a,now,preco){
   // cada série e seus valores: serve para carregar tudo e para atualizar só a última vela
   const pares=()=>{const r=MM.map(([e,,,w])=>[mms[e],i=>i<w?{time:T(b[i])}:P(q[e],i)]);
     if(on.bb)r.push([bb[0],i=>P(ex.s,i)],[bb[1],i=>P(ex.m,i)],[bb[2],i=>P(ex.i,i)]);
-    r.push([vwap,i=>P(ex.w,i)]);
+    r.push([vwap,i=>P(ex.w,i)]);if(on.can)r.push([can[0],i=>P(ex.cx,i)],[can[1],i=>P(ex.cn,i)]);
     if(sub.rsi)r.push([sub.rsi[0],i=>i<14?{time:T(b[i])}:P(q.rsi,i)]);
     if(sub.macd)r.push([sub.macd[0],i=>{if(i<34)return{time:T(b[i])};const j=ix[i],h=ex.macd[j]-ex.sinal[j],p=ex.macd[j-1]-ex.sinal[j-1];return{time:T(b[i]),value:h,color:h>=0?(h>=p?'#26a69a':'#b2dfdb'):(h<p?'#ff5252':'#ffcdd2')}}],[sub.macd[1],i=>i<34?{time:T(b[i])}:P(ex.macd,i)],[sub.macd[2],i=>i<34?{time:T(b[i])}:P(ex.sinal,i)]);
     if(sub.atr)r.push([sub.atr[0],i=>i<14?{time:T(b[i])}:P(q.atr,i)]);return r};
@@ -194,8 +197,11 @@ function pinta(a,now,preco){
   if(preco!==ultP){ultP=preco;const c=preco;vela.update(V({...L,h:Math.max(L.h,c),l:Math.min(L.l,c),c},m-1));vol.update(H(L));vivoL.applyOptions({price:c,color:t==='mt5'?'#8a97a8':c>=L.o?UP:DN})}
   if(a.v!==ultV){ultV=a.v;ex=extras(a);for(const[ser,f]of pares())ser.update(f(m-1));
     // operações passadas da regra
-    const M=[];if(on.ops)for(const x of a.v.tr.slice(-60)){const e=b[dp[x.i]];if(!e)continue;M.push({time:T(e),position:x.d>0?'belowBar':'aboveBar',shape:x.d>0?'arrowUp':'arrowDown',color:x.d>0?UP:DN,text:x.d>0?'C':'V'});
-      const f=!x.open&&b[dp[x.j]];if(f)M.push({time:T(f),position:x.d>0?'aboveBar':'belowBar',shape:'circle',size:.6,color:x.R>0?UP:DN,text:(x.R>0?'+':'')+op.fmt(x.R)+'R'})}
+    // setas da regra com o motivo da entrada; em amarelo, o que o robô fez de verdade na conta
+    const M=[],MOT={segue:'segue',volta:'volta',nao:'toque'};if(on.ops){for(const x of a.v.tr.slice(-10)){const e=b[dp[x.i]];if(!e)continue;
+        M.push({time:T(e),position:x.d>0?'belowBar':'aboveBar',shape:x.d>0?'arrowUp':'arrowDown',color:x.d>0?'#00c2a0':'#ff5d69',text:(x.d>0?'C':'V')+(pequeno()?'':' '+MOT[x.tipo])});
+        const f=!x.open&&b[dp[x.j]];if(f&&!pequeno())M.push({time:T(f),position:x.d>0?'aboveBar':'belowBar',shape:'circle',size:.5,color:x.R>0?'#00c2a0':'#ff5d69',text:(x.R>0?'+':'')+op.fmt(x.R)+'R'})}
+      for(const x of op.feitas(a)){let i=m-1;while(i>0&&b[i].t>x.t)i--;if(b[i].t<=x.t)M.push({time:T(b[i]),position:x.d>0?'belowBar':'aboveBar',shape:'square',size:.7,color:'#ffd54a',text:x.n})}}
     marc.setMarkers(M.sort((x,y)=>x.time-y.time))}
   const mt=op.mt5(a),mk=k+mt.join();if(mk!==mtK){mtK=mk;mtL.forEach(l=>{try{vela.removePriceLine(l)}catch{}});mtL=mt.map(([t,p,c])=>vela.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:LC.LineStyle.LargeDashed,axisLabelVisible:true,title:t}))}
   const vivo=a.v.action==='ENTRAR',pl=op.mostra(a)&&(on.niv||vivo)?a.v.plan:null,z=a.an?.zonas,pk=[k,pl&&[pl.e,pl.sl,pl.prot,pl.cond,vivo],on.zonas&&z&&Object.values(z).map(x=>x&&[x.de,x.ate]),n].join('|');

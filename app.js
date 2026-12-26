@@ -431,11 +431,11 @@ const view={lo:0,hi:0,p:0};let geo=null;
 // Gráfico profissional; se a biblioteca não carregar, vale o desenho simples abaixo
 let robo=null;const G=typeof Grafico==='undefined'?null:Grafico;
 // menus do gráfico: indicadores e ajustes, cada um com sua explicação curta
-const IND=[['mm','Médias 21, 50 e 200'],['bb','Bandas de Bollinger'],['vwap','VWAP do dia'],['vol','Volume'],['rsi','RSI'],['macd','MACD'],['atr','ATR (volatilidade)'],['ses','Sessões: Ásia, Londres e Nova York']],APP=[['can','Suporte e resistência'],['zonas','Zonas de reação'],['niv','Stop e proteção de referência'],['ops','Operações da regra']],AJ=[['dias','Separar os dias'],['mxmn','Máxima e mínima da tela'],['ima','Ímã nos desenhos'],['ag','Agentes passeando no gráfico']],ESC=[['normal','Normal'],['log','Logarítmica'],['pct','Porcentagem']],CORES=['#2962ff','#f3b04b','#089981','#f23645','#e040fb','#d1d4dc'];
+const IND=[['mm','Médias 21, 50 e 200'],['bb','Bandas de Bollinger'],['vwap','VWAP do dia'],['vol','Volume'],['rsi','RSI'],['macd','MACD'],['atr','ATR (volatilidade)'],['ses','Sessões: Ásia, Londres e Nova York']],APP=[['can','Lógica: suporte e resistência'],['zonas','Zonas de reação'],['niv','Stop e proteção de referência'],['ops','Entradas da regra e do robô']],AJ=[['dias','Separar os dias'],['mxmn','Máxima e mínima da tela'],['ima','Ímã nos desenhos'],['ag','Agentes passeando no gráfico']],ESC=[['normal','Normal'],['log','Logarítmica'],['pct','Porcentagem']],CORES=['#2962ff','#f3b04b','#089981','#f23645','#e040fb','#d1d4dc'];
 let menu='';const ICO={'mt5':'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z','velas': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'vazias': 'M8 3v4M8 17v4M5 7h6v10H5zM17 6v3M17 15v3M14 9h6v6h-6z', 'barras': 'M8 4v16M4 8h4M8 16h4M17 6v12M14 10h3M17 14h3', 'heikin': 'M6 5v14M4 8h4v8H4zM12 3v14M10 6h4v8h-4zM18 6v14M16 9h4v8h-4z', 'linha': 'M3 17l6-7 4 4 8-9', 'area': 'M3 17l6-7 4 4 8-9v15H3z'},svg=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 // barra de desenho: aberta no computador, fechada no celular para o gráfico ocupar a tela toda
 let lapis=store.get('lapis',innerWidth>=700);
-if(G)try{$('chart').hidden=true;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=false;G.abre($('pro'),{mt5:a=>[...(a.v&&G.estado().can?[['RESISTÊNCIA',a.v.canal.mx,'#7ea2ff'],['SUPORTE',a.v.canal.mn,'#7ea2ff']]:[]),...(robo?.linhas(a)||[])],fmt,fechado:E.goldClosed,nome:a=>C[a.k].name+', '+a.tf,mudou:()=>desenhos(),lerD:k=>{const l=store.get('des.'+k,[]);return Array.isArray(l)?l:[]},gravarD:(k,l)=>store.set('des.'+k,l),mostra:a=>S.shown[a.k],legenda:()=>legenda(),ler:()=>store.get('graf',{}),gravar:v=>store.set('graf',v)});ferr()}
+if(G)try{$('chart').hidden=true;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=false;G.abre($('pro'),{mt5:a=>[...(a.v&&G.estado().can?[[pequena()?'R':'Resistência',a.v.canal.mx,'#ff9f43'],[pequena()?'S':'Suporte',a.v.canal.mn,'#4da3ff']]:[]),...(robo?.linhas(a)||[])],fmt,fechado:E.goldClosed,nome:a=>C[a.k].name+', '+a.tf,mudou:()=>desenhos(),feitas:a=>robo?.feitas(a)||[],lerD:k=>{const l=store.get('des.'+k,[]);return Array.isArray(l)?l:[]},gravarD:(k,l)=>store.set('des.'+k,l),mostra:a=>S.shown[a.k],legenda:()=>legenda(),ler:()=>store.get('graf',{}),gravar:v=>store.set('graf',v)});ferr()}
 catch(e){G.falhou=true;$('chart').hidden=false;$('pro').hidden=$('ferr').hidden=$('dBar').hidden=true}
 const pro=()=>G&&!G.falhou;
 function ferr(){const on=G.estado(),mudo=k=>k==='vwap'&&(cur().k==='XAU'&&!cur().mt||S.tf==='1D');
@@ -460,7 +460,12 @@ function legenda(){const a=cur(),v=a.v;if(!v||!pro())return;const i=G.hover??a.b
     +(on.bb&&E0.m?.[i]?`<div><span style="color:#7ea2ff">BB 20 2 ${px(E0.s[i])} ${px(E0.m[i])} ${px(E0.i[i])}</span></div>`:'')+(E0.w?.[i]?`<div><span style="color:#e98bfb">VWAP ${px(E0.w[i])}</span></div>`:'');
   const sb=G.paineis(i).map(p=>`<div style="top:${p.y+3}px">${p.nome} ${p.v.map(([v,c,d])=>v===undefined?'':`<b style="color:${c}">${fmt(v,d)}</b>`).join(' ')}</div>`).join('');if(legenda.s!==sb)$('subs').innerHTML=legenda.s=sb;
   if(legenda.h!==h)$('leg').innerHTML=legenda.h=h}
-function drawPro(now){const a=cur();geo=null;$('vazio').hidden=!!a.v;
+const pequena=()=>$('cv').clientWidth<500;
+// a lógica da entrada, escrita acima do gráfico e desenhada nele
+function logica(a){const el=$('logica'),v=a.v,on=G.estado(),vis=!!v&&(on.can||on.ops);el.hidden=!vis;if(!vis)return;const b=(d,t)=>`<b class="${d>0?'up':'dn'}">${t}</b>`,
+  h=(v.volta?`<span>${b(v.tend,tdTxt(v))}</span>`:'')+`<span><i style="--c:#ff9f43"></i>Rompeu ${px(v.canal.mx)}: ${b(v.cima,nl(v.cima))}${v.volta?v.cima>0?', deve continuar':', deve voltar':''}</span><span><i style="--c:#4da3ff"></i>Rompeu ${px(v.canal.mn)}: ${b(v.baixo,nl(v.baixo))}${v.volta?v.baixo<0?', deve continuar':', deve voltar':''}</span>`+(on.ops?'<span class="mut">Setas: entradas da regra na simulação</span>'+(a.mt?'<span class="mut"><i class="q" style="--c:#ffd54a"></i>Robô na sua conta</span>':''):'');
+  if(logica.h!==h)el.innerHTML=logica.h=h}
+function drawPro(now){const a=cur();geo=null;logica(a);$('vazio').hidden=!!a.v;
   if(!a.v){$('vazio').textContent=a.err?'Sem dados deste ativo':'Carregando velas…';$('pro').style.visibility='hidden';$('leg').textContent=legenda.h='';$('subs').textContent=legenda.s='';$('conta').hidden=true;return}
   $('pro').style.visibility='';
   fonteTxt(a);const k=a.k+a.tf+a.src;view.k=k;view.p=a.price; // sem animação: o preço pula na hora, como no MetaTrader
