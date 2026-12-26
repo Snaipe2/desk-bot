@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
 //| Desk Bot - robô para MetaTrader 5                                |
-//| Mesma regra do app: momentum. Compara o preço com o de 20 velas  |
-//| atrás, entra quando passa do limite e inverte no sinal contrário.|
+//| Mesma regra do app: rompimento. Compra acima da máxima das       |
+//| últimas 20 velas, vende abaixo da mínima e inverte se virar.     |
 //| Quem liga e ajusta é o app. Conta real só se você liberar nele.  |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.40"
+#property version   "2.50"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -18,9 +18,8 @@ input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
 input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pelo risco)
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 
-#define MOM_K    20
-#define MOM_TETA 2.0
-#define VERSAO  "2.4"
+#define CANAL   20           // velas do canal de resistência e suporte
+#define VERSAO  "2.5"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -28,7 +27,6 @@ input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 #define TEMPOS  8            // 1, 5, 15, 30 min, 1, 2, 4 horas e 1 dia
 #define MESAS   16           // cada ativo em cada tempo
 #define SL_ATR  2.5
-#define ATRASO  0.3
 
 //==================== MOTOR (igual ao app) =========================
 struct Motor
@@ -67,18 +65,33 @@ void Indicadores(Motor &m)
    Rma(x,n,14,m.atr);
   }
 
-// momentum: preço de agora contra o de 20 velas atrás. Sinal quando passa de 2 ATR para cima ou para baixo
-int Momento(const Motor &m,const int i)
+// Resistência e suporte: máxima e mínima das 20 velas fechadas antes da atual
+double Resistencia(const Motor &m)
   {
-   if(i<MOM_K+1 || m.atr[i]<=0.0)
+   double x=0.0;
+   for(int i=m.n-1-CANAL;i<m.n-1;i++)
+      if(x==0.0 || m.h[i]>x)
+         x=m.h[i];
+   return(x);
+  }
+
+double Suporte(const Motor &m)
+  {
+   double x=0.0;
+   for(int i=m.n-1-CANAL;i<m.n-1;i++)
+      if(x==0.0 || m.l[i]<x)
+         x=m.l[i];
+   return(x);
+  }
+
+// Rompimento, a única regra de entrada: 1 compra, -1 venda, 0 dentro do canal
+int Rompe(const Motor &m,const double preco)
+  {
+   if(m.n<CANAL+2 || preco<=0.0)
       return(0);
-   double a=m.c[i]-m.c[i-MOM_K];
-   double b=m.c[i-1]-m.c[i-1-MOM_K];
-   double ta=MOM_TETA*m.atr[i];
-   double tb=MOM_TETA*m.atr[i-1];
-   if(a>ta && b<=tb)
+   if(preco>Resistencia(m))
       return(1);
-   if(a<-ta && b>=-tb)
+   if(preco<Suporte(m))
       return(-1);
    return(0);
   }
@@ -92,7 +105,6 @@ struct Config
    bool     btc;
    int      tempo;
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
-   bool     momrap;   // opera também em 1 e 5 min
    double   risco;
    int      maxops;
    double   maxperda;
@@ -109,7 +121,6 @@ struct Ativo
    int      tempo;    // tempo desta mesa, em minutos
    datetime falhou;   // quando faltou histórico, para não pedir a cada tick
    datetime vela;     // abertura da vela atual quando calculou
-   datetime saidaEm;  // última vela em que a saída antecipada foi avaliada
    int      lado;
    string   acao;
    string   motivo;
@@ -257,7 +268,7 @@ int TamDe(const long magico)
 
 double Alvo(const int tam)
   {
-   if(tam==3)      // momentum: sai na virada, o alvo fica longe só por segurança
+   if(tam==3)      // sai se romper o outro lado, o alvo fica longe só por segurança
       return(15.0);
    if(tam==1)
       return(1.0);
@@ -401,8 +412,7 @@ bool Calcula(const int x,const int tempo)
    Indicadores(mo[x]);
    at[x].falhou=0;
    at[x].vela=r[n-1].time;
-   int i=n-2;
-   at[x].lado=mo[x].c[i]>=mo[x].c[i-MOM_K] ? 1 : -1;
+   at[x].lado=0;
    return(true);
   }
 
@@ -429,8 +439,6 @@ int TemPosicao(const string s)
 void Cuida(const int x)
   {
    string s=at[x].s;
-   datetime marca=0;
-   bool falhou=false;
    for(int k=PositionsTotal()-1;k>=0;k--)
      {
       ulong t=PositionGetTicket(k);
@@ -452,7 +460,7 @@ void Cuida(const int x)
       double ponto=SymbolInfoDouble(s,SYMBOL_POINT);
       double anda=d*(preco-e);
       string f="";
-      // no lucro o stop passa para o ganho e segue 1 R atrás do preço; o sinal contrário fecha
+      // no lucro o stop passa para o ganho e segue 1 R atrás do preço; romper o outro lado fecha
       if(anda>=0.5*r)
         {
          double seg=preco-d*r;
@@ -463,19 +471,9 @@ void Cuida(const int x)
         }
       if(!Calcula(x,tempo))
          continue;
-      int u=mo[x].n-2;
-      if(at[x].saidaEm==mo[x].t[u] || (long)mo[x].t[u]+tempo*60<=(long)abriu)
-         continue;
-      if(Momento(mo[x],u)==-d && !Fecha(t,0.0,"DeskBot momento",f))
-        {
-         erro="fechar na virada do momentum: "+f;
-         falhou=true;
-         continue;
-        }
-      marca=mo[x].t[u];
+      if(Rompe(mo[x],SymbolInfoDouble(s,SYMBOL_BID))==-d && !Fecha(t,0.0,"DeskBot rompimento",f))
+         erro="fechar no rompimento contrário: "+f;
      }
-   if(marca>0 && !falhou)
-      at[x].saidaEm=marca;
   }
 
 //---------------------------------------------------------------- limites do dia
@@ -509,8 +507,8 @@ void Dia(int &entradas,double &lucro)
      }
   }
 
-// O sinal desta vela já virou operação?
-bool JaUsou(const string s,const datetime vela,const int tempo)
+// Este lado já teve entrada nesta vela?
+bool JaUsou(const string s,const datetime vela,const int tempo,const int lado)
   {
    if(!HistorySelect(vela,TimeTradeServer()+86400))
       return(true);
@@ -518,7 +516,7 @@ bool JaUsou(const string s,const datetime vela,const int tempo)
    for(int i=0;i<n;i++)
      {
       ulong d=HistoryDealGetTicket(i);
-      if(HistoryDealGetString(d,DEAL_SYMBOL)==s && Meu(HistoryDealGetInteger(d,DEAL_MAGIC)) && TempoDe(HistoryDealGetInteger(d,DEAL_MAGIC))==tempo && HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN)
+      if(HistoryDealGetString(d,DEAL_SYMBOL)==s && Meu(HistoryDealGetInteger(d,DEAL_MAGIC)) && TempoDe(HistoryDealGetInteger(d,DEAL_MAGIC))==tempo && HistoryDealGetInteger(d,DEAL_ENTRY)==DEAL_ENTRY_IN && HistoryDealGetInteger(d,DEAL_TYPE)==(lado>0 ? DEAL_TYPE_BUY : DEAL_TYPE_SELL))
          return(true);
      }
    return(false);
@@ -602,12 +600,6 @@ void Procura(const int x,const string trava)
       at[x].motivo="símbolo não encontrado na corretora";
       return;
      }
-   if(at[x].tempo<15 && !cfg.momrap)
-     {
-      at[x].acao="FORA";
-      at[x].motivo="momentum desligado neste tempo";
-      return;
-     }
    int tem=TemPosicao(s);
    // uma operação por vez em cada tempo; em conta sem hedge, uma por ativo
    if(MesaOcupada(s,at[x].tempo) || (tem>0 && AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING))
@@ -620,33 +612,25 @@ void Procura(const int x,const string trava)
       at[x].motivo="carregando histórico da corretora";
       return;
      }
-   int seg=at[x].tempo*60;
    int k=mo[x].n-2;
    int tam=3;
-   int d=Momento(mo[x],k);
-   if(d==0)
-     {
-      at[x].motivo="esperando o momentum cruzar o limite";
-      return;
-     }
    MqlTick q;
    if(!SymbolInfoTick(s,q) || q.ask<=0.0 || q.bid<=0.0)
      {
       at[x].motivo="sem cotação";
       return;
      }
+   int d=Rompe(mo[x],q.bid);
+   if(d==0)
+     {
+      at[x].motivo="esperando o rompimento";
+      return;
+     }
    long agora=(long)TimeTradeServer();
    datetime vela=mo[x].t[k+1];
-   double base=mo[x].o[k+1];
    double r=SL_ATR*mo[x].atr[k];
    double preco=d>0 ? q.ask : q.bid;
    at[x].lado=d;
-   if(agora-(long)vela>=2*seg || MathAbs(preco-base)/r>ATRASO)
-     {
-      at[x].acao="ATRASADO";
-      at[x].motivo="o preço já se afastou da entrada";
-      return;
-     }
    at[x].acao="VETO";
    if(tem<0)
      {
@@ -663,15 +647,10 @@ void Procura(const int x,const string trava)
       at[x].motivo="mercado fechado ou cotação parada";
       return;
      }
-   if(q.ask-q.bid>(cfg.todas ? 0.5 : 0.15)*r)
-     {
-      at[x].motivo="spread alto demais";
-      return;
-     }
-   if(JaUsou(s,vela,at[x].tempo))
+   if(JaUsou(s,vela,at[x].tempo,d))
      {
       at[x].acao="AGUARDAR";
-      at[x].motivo="sinal já usado";
+      at[x].motivo="este rompimento já teve entrada nesta vela";
       return;
      }
    int casas=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
@@ -733,7 +712,6 @@ void Procura(const int x,const string trava)
      {
       at[x].acao="EM OPERACAO";
       at[x].motivo="";
-      at[x].saidaEm=0;
       erro="";
      }
    else
@@ -764,7 +742,7 @@ string TextoEstado(const string trava)
       if(virgula)
          r+=",";
       virgula=true;
-      r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"lado\":"+I(at[x].lado)+(mo[x].n>MOM_K+3 ? ",\"mm\":"+N(100.0*(mo[x].c[mo[x].n-2]/mo[x].c[mo[x].n-2-MOM_K]-1.0),2)+",\"mt\":"+N(100.0*MOM_TETA*mo[x].atr[mo[x].n-2]/mo[x].c[mo[x].n-2-MOM_K],2) : "")+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
+      r+="{\"k\":"+J(at[x].k)+",\"s\":"+J(at[x].s)+",\"tempo\":"+I(at[x].tempo)+",\"lado\":"+I(at[x].lado)+(mo[x].n>CANAL+2 ? ",\"res\":"+N(Resistencia(mo[x]),(int)SymbolInfoInteger(at[x].s,SYMBOL_DIGITS))+",\"sup\":"+N(Suporte(mo[x]),(int)SymbolInfoInteger(at[x].s,SYMBOL_DIGITS)) : "")+",\"acao\":"+J(at[x].acao)+",\"motivo\":"+J(at[x].motivo);
       r+=",\"rm\":"+N(RiscoMinimo(x),3)+",\"vm\":"+N(at[x].s=="" ? 0.0 : SymbolInfoDouble(at[x].s,SYMBOL_VOLUME_MIN),3)+"}";
      }
    r+="],\"pos\":[";
@@ -805,6 +783,8 @@ string Motivo(const ulong d,const double lucro,const int tam)
          return(tam>=2 ? "Seguiu o lucro até virar" : "Stop já no lucro");
       return("Stop");
      }
+   if(StringFind(c,"rompimento")>=0)
+      return("Rompeu o outro lado");
    if(StringFind(c,"momento")>=0)
       return("Momentum virou");
    if(StringFind(c,"vela")>=0)
@@ -903,8 +883,6 @@ void LeConfig(const string linha)
          cfg.todas=v=="1";
       if(k=="tempo")
          cfg.tempo=(int)Num(v,1,1440,15);
-      if(k=="momrap")
-         cfg.momrap=v=="1";
       if(k=="tempos")
          cfg.tempos=(int)Num(v,0,255,0);
       if(k=="risco")
@@ -1071,7 +1049,6 @@ int OnInit()
    cfg.btc=teste;
    cfg.tempo=TesteTempo;
    cfg.tempos=teste ? TesteTempos : 0;
-   cfg.momrap=false;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
    cfg.maxperda=20.0;
@@ -1108,7 +1085,6 @@ int OnInit()
       at[x].tempo=Minutos(x%TEMPOS);
       at[x].falhou=0;
       at[x].vela=0;
-      at[x].saidaEm=0;
       at[x].lado=0;
       at[x].acao="AGUARDAR";
       at[x].motivo="";

@@ -4,7 +4,7 @@ const Engine=(()=>{
 const CFG={
   BTC:{cost:.0006,name:'BTC/USDT',dec:2},   // custo ida e volta: spread + taxa
   XAU:{cost:.00012,name:'XAU/USD',dec:2},
-  sl:2.5,k:20,teta:2,prot:.5,atras:1,warm:800,late:.3
+  sl:2.5,k:20,prot:.5,atras:1,warm:800
 };
 const sydFmt=new Intl.DateTimeFormat('en-US',{timeZone:'Australia/Sydney',hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'});
 const offCache={};
@@ -64,31 +64,27 @@ function indicators(b){
   return{c,atr,pd,md,adx,rsi:g.map((x,i)=>100-100/(1+x/(l[i]||1e-9))),hist:m.map((x,i)=>x-s[i]),
     e21:ema(c,21),e50:ema(c,50),e200:ema(c,200),e800:ema(c,800)};
 }
-// Momentum na barra fechada i: o preço contra o de 20 velas atrás. m = diferença, lim = limite (2 ATR).
-function momento(b,q,i){const a=b[i-CFG.k].c;return{m:b[i].c-a,lim:CFG.teta*q.atr[i],pct:(b[i].c/a-1)*100,limPct:CFG.teta*q.atr[i]/a*100}}
-// Sinal: a vela em que o momentum passa do limite. 1 compra, -1 venda.
-const cruza=(m,lim,m0,lim0)=>m>lim&&m0<=lim0?1:m<-lim&&m0>=-lim0?-1:0;
-function signal(b,q,i){if(b[i].x||i<=CFG.k)return 0;const a=momento(b,q,i),z=momento(b,q,i-1);return cruza(a.m,a.lim,z.m,z.lim)}
-// Acompanha uma entrada feita na abertura da vela i+1, como o robô: depois de andar 0,5R o stop vai para o lucro e segue 1R atrás;
-// o sinal contrário fecha na abertura seguinte. Dentro da vela, o stop anterior é conferido primeiro.
-function simula(b,q,asset,i,d,to=b.length){
-  const e=b[i+1].o,r=CFG.sl*q.atr[i],T={d,i:i+1,t:b[i+1].t,e,r,sl:e-d*r,prot:e+d*CFG.prot*r,open:true,seguro:false,R:0,fee:CFG[asset].cost*e/r};
-  let st=-1,mx=0,j=i+1;const R=p=>d*(p-e)/r,fim=(x,why,k)=>{T.open=false;T.R=x-T.fee;T.why=why;T.j=k;T.tx=b[k].t};
-  for(;j<to;j++){
-    const w=st>0?'Seguiu o lucro':'Stop';
-    if(R(d>0?b[j].l:b[j].h)<=st){fim(j>i+1?Math.min(st,R(b[j].o)):st,w,j);break}
-    mx=Math.max(mx,R(d>0?b[j].h:b[j].l));if(mx>=CFG.prot){T.seguro=true;st=Math.max(st,.05,mx-CFG.atras)}
-    if(j<to-1){if(R(b[j].c)<=st){fim(st,'Seguiu o lucro',j);break}
-      if(signal(b,q,j)===-d){fim(R(b[j+1].o),'Momentum virou',j+1);T.virou=true;break}}
-  }
-  T.stop=e+d*st*r;return T;
-}
-// Uma operação por vez, como o robô em cada tempo. Na virada, a entrada contrária sai na mesma vela.
+// Canal da barra i: resistência = máxima e suporte = mínima das 20 velas anteriores (a própria barra fica de fora).
+function canal(b,i){let mx=-Infinity,mn=Infinity;for(let j=Math.max(0,i-CFG.k);j<i;j++){if(b[j].h>mx)mx=b[j].h;if(b[j].l<mn)mn=b[j].l}return{mx,mn}}
+// Rompimento, a única regra de entrada: preço acima da resistência compra (1), abaixo do suporte vende (-1).
+const rompe=(c,p)=>p>c.mx?1:p<c.mn?-1:0;
+// Refaz as operações como o robô: entra no toque, uma por vez, uma por lado em cada vela. Romper o outro lado fecha e inverte.
+// O custo entra na conta desde o começo, como no robô, que mede pelo preço de saída da corretora. Depois de andar 0,5R o stop vai para o lucro e segue 1R atrás. Dentro da vela, supõe abertura, extremo contrário, extremo a favor e fechamento.
 function replay(b,q,asset,from=CFG.warm,to=b.length){
-  const tr=[];
-  for(let i=from;i<to-1;i++){const d=signal(b,q,i);if(!d)continue;
-    const T=simula(b,q,asset,i,d,to);tr.push(T);if(T.open)break;i=T.virou?T.j-2:T.j-1}
-  return tr;
+  const tr=[];let T=null,st=-1,mx=0;
+  const fim=(p,why,j)=>{T.open=false;T.stop=T.e+T.d*st*T.r;T.R=T.d*(p-T.e)/T.r-T.fee;T.why=why;T.j=j;T.tx=b[j].t;T=null};
+  for(let i=from;i<to;i++){const x=b[i],C=canal(b,i),usou={};let p0=x.o;
+    for(const p1 of x.c>=x.o?[x.o,x.l,x.h,x.c]:[x.o,x.h,x.l,x.c]){
+      for(const D of p1>p0?[1]:p1<p0?[-1]:[1,-1]){
+        const nv=D>0?C.mx:C.mn,alem=y=>D*(p0-y)>0?p0:y,passa=D*(p1-nv)>0;
+        if(T&&T.d===-D){const S=T.e+T.d*st*T.r,bate=D*(p1-S)>=0;
+          if(bate&&(!passa||D*(S-nv)<=0)){const z=alem(S);fim(z,st>0?'Seguiu o lucro':'Stop',i);p0=z}
+          else if(passa){const z=alem(nv);fim(z,'Rompeu o outro lado',i);p0=z}}
+        if(!T&&passa&&!usou[D]&&!x.x){const e=alem(nv),r=CFG.sl*q.atr[i-1],fee=CFG[asset].cost*e/r;usou[D]=true;st=fee-1;mx=0;p0=e;
+          T={d:D,i,t:x.t,e,r,sl:e+D*st*r,prot:e+D*(CFG.prot+fee)*r,open:true,seguro:false,R:0,fee};tr.push(T)}
+        if(T&&T.d===D){mx=Math.max(mx,D*(p1-T.e)/T.r);if(mx>=CFG.prot+T.fee){T.seguro=true;st=Math.max(st,.05+T.fee,mx-CFG.atras)}}}
+      p0=p1}}
+  if(T)T.stop=T.e+T.d*st*T.r;return tr;
 }
 // Cada operação fechada: com lucro (tp) ou com perda (sl), já com o custo.
 const batidas=tr=>tr.filter(T=>!T.open).map(T=>({t:T.tx,tipo:T.R>0?'tp':'sl',R:T.R,T}));
@@ -98,25 +94,19 @@ function stats(tr){
   return{n:c.length,wins:w.length,wr:c.length?w.length/c.length*100:0,exp:c.length?(gp-gl)/c.length:0,pf:gl?gp/gl:(gp?99:0),streak};
 }
 // Veredito para "agora", no preço ao vivo. idade = há quanto tempo o preço foi lido (ms).
-// O sinal olha só as velas: a operação simulada em aberto não esconde uma entrada nova.
-function verdict(b,asset,now,price,idade=0,step=9e5,extra=[],igual=false){
-  const q=indicators(b),tr=replay(b,q,asset),st=stats(tr),n=b.length-1,i=n-1;
-  const last=tr[tr.length-1],open=last&&last.open?last:null,mom=momento(b,q,i),side=mom.m>=0?1:-1;
-  const plano=(d,k)=>{const r=CFG.sl*q.atr[k];return{d,e:price,r,sl:price-d*r,prot:price+d*CFG.prot*r}};
-  const R={q,tr,st,bat:batidas(tr),open,side,mom,frac:Math.abs(mom.m)/mom.lim,price,atr:q.atr[i],rsi:q.rsi[i],adx:q.adx[i],vetos:[],action:'AGUARDAR',plan:{...plano(side,i),cond:true}};
+// Só o rompimento decide. vetos guarda apenas falta de mercado ou de preço, nunca opinião.
+function verdict(b,asset,now,price,idade=0,step=9e5,extra=[]){
+  const q=indicators(b),tr=replay(b,q,asset),st=stats(tr),n=b.length-1,i=n-1,C=canal(b,n);
+  const last=tr[tr.length-1],open=last&&last.open?last:null,side=C.mx-price<=price-C.mn?1:-1,r=CFG.sl*q.atr[i];
+  const plano=d=>({d,e:price,r,sl:price-d*r,prot:price+d*CFG.prot*r});
+  const R={q,tr,st,bat:batidas(tr),open,side,canal:C,lugar:(price-C.mn)/((C.mx-C.mn)||1),price,atr:q.atr[i],rsi:q.rsi[i],adx:q.adx[i],vetos:[],action:'AGUARDAR',plan:{...plano(side),cond:true}};
   if(open)R.run=open.d*(price-open.e)/open.r;
   if(asset==='XAU'&&goldClosed(now))R.vetos.push('Mercado do ouro fechado');
-  else if(now-b[n].t>Math.max(3e5,step*8/3))R.vetos.push('Cotação atrasada');
-  R.vetos.push(...extra);
-  // igual à Carteira: a regra perdendo vira aviso, não bloqueio
-  R.perdendo=st.n>=10&&st.exp<=0;if(R.perdendo&&!igual)R.vetos.push('Regra no prejuízo no histórico recente');
-  // sinal da última vela fechada ou da anterior, valendo por duas velas
-  for(const k of[i,i-1]){const d=signal(b,q,k);if(!d)continue;
-    const e=b[k+1].o,t=b[k+1].t,r=CFG.sl*q.atr[k],anda=d*(price-e)/r;if(now-t>=2*step)break;
-    R.sinal={d,t,e,r,anda};R.side=d;
-    if(Math.abs(anda)<=CFG.late){if(idade>9e4)R.vetos.push('Preço ao vivo desatualizado');R.action=R.vetos.length?'VETO':'ENTRAR';R.plan={...plano(d,k),t,ate:t+2*step,limite:e+d*CFG.late*r}}
-    else{R.action='ATRASADO';R.plan={...plano(d,k),cond:true}}
-    break}
+  else if(now-b[n].t>Math.max(3e5,step*8/3)||idade>9e4)R.vetos.push('Cotação atrasada');
+  R.vetos.push(...extra);R.perdendo=st.n>=10&&st.exp<=0;
+  if(open){R.side=open.d;
+    if(open.i===n){R.sinal={d:open.d,t:b[n].t,e:open.e,r};R.action=R.vetos.length?'VETO':'ENTRAR';R.plan={...plano(open.d),t:b[n].t,ate:b[n].t+step}}
+    else{R.action='DENTRO';R.plan={d:open.d,e:open.e,r:open.r,sl:open.stop,prot:open.prot,t:open.t}}}
   return R;
 }
 // Direção num timeframe de h horas, só com velas fechadas: 1 alta, -1 baixa, 0 neutra
@@ -145,18 +135,8 @@ function zonas(b,q,price){
     const k=s>0?'compra':'venda',o=R[k];if(!o||s*(y-o.y)>0)R[k]={s,y,de:y-meia,ate:y+meia,f,t:b[i].t,dist:Math.max(0,s*(price-y)-meia),tocando:s*(price-y)<=meia}}
   return R;
 }
-// Lado do sinal se a vela em formação fechasse em p: 1, -1 ou 0
-function seFechar(b,q,p){
-  const n=b.length-1,a=b[n-1],L=b[n],h=Math.max(L.h,p),l=Math.min(L.l,p),atr=(Math.max(h-l,Math.abs(h-a.c),Math.abs(l-a.c))+q.atr[n-1]*13)/14,z=momento(b,q,n-1);
-  return cruza(p-b[n-CFG.k].c,CFG.teta*atr,z.m,z.lim);
-}
-// Onde a vela em formação precisa fechar para virar sinal, testando a própria regra até 3 ATR daqui.
-function gatilho(b,q,price){
-  const atr=q.atr[b.length-2],ok=p=>seFechar(b,q,p),z=ok(price);
-  if(z)return{d:z,agora:true,p:price};
-  for(let k=1;k<=60;k++)for(const w of[1,-1]){const p=price+w*k*.05*atr,d=ok(p);if(d)return{d,agora:false,p,acima:w>0}}
-  return{d:0};
-}
+// Os dois preços que geram entrada e o que está mais perto.
+function gatilho(b,q,price){const c=canal(b,b.length-1),d=c.mx-price<=price-c.mn?1:-1;return{...c,d,p:d>0?c.mx:c.mn}}
 // dir: os três tempos de tendência, em horas
 // Leitura do book: soma dos dois lados na mesma distância do meio, maior ordem de cada lado e spread
 function lerBook(k){
@@ -175,23 +155,6 @@ function analise(b,q,price,dir=[1,4,24]){
   const i=b.length-2,atr=q.atr[i],a=q.atr.slice(-481,-1);
   return{dir:dir.map(h=>h>=24?direcao(b,h,9,21):direcao(b,h)),vol:atr/(a.reduce((s,x)=>s+x,0)/a.length),...niveis(b,price,atr),zonas:zonas(b,q,price),gat:gatilho(b,q,price)};
 }
-// Auditoria: aplica à própria regra os testes contra as ilusões de backtest. ideias = quantas variações já foram testadas.
-function auditoria(b,q,tr,asset,ideias){
-  const f=tr.filter(x=>!x.open),n=f.length,R=f.map(x=>x.R),soma=l=>l.reduce((s,x)=>s+x,0),m=l=>l.length?soma(l)/l.length:0,acum=l=>{let s=0;return[0,...l.map(x=>s+=x)]};
-  // 1. refaz cada sinal recente só com as velas que existiam na hora; e mostra quanto daria "espiando" a vela do sinal
-  const ult=f.slice(-12);let iguais=0;for(const x of ult){const c=b.slice(0,x.i);if(signal(c,indicators(c),x.i-1)===x.d)iguais++}
-  const esp=f.map(x=>simula(b,q,asset,x.i-2,x.d)).filter(x=>!x.open).map(x=>x.R);
-  // 3. começo contra fim do histórico
-  const ini=b[CFG.warm].t,corte=ini+(b[b.length-1].t-ini)*.6,A=f.filter(x=>x.t<corte).map(x=>x.R),B=f.filter(x=>x.t>=corte).map(x=>x.R);
-  // 4. melhor resultado de N ideias sem valor nenhum: mesmos ganhos e perdas, com a média levada a zero
-  const z=R.map(x=>x-m(R));let sem=7;const al=()=>{sem=(sem*1664525+1013904223)>>>0;return sem/4294967296};
-  const mel=[],tot=soma(R);if(n)for(let k=0;k<60;k++){let top=-1e9;for(let i=0;i<ideias;i++){let s=0;for(let j=0;j<n;j++)s+=z[al()*n|0];if(s>top)top=s}mel.push(top)}
-  mel.sort((x,y)=>x-y);
-  // 6. alta, baixa e mercado agitado (ATR 30% acima da média de 480 velas)
-  const reg={alta:[],baixa:[],agitado:[]};for(const x of f){const i=x.i-1,j=Math.max(0,i-480),v=q.atr[i]/m(q.atr.slice(j,i));reg[v>1.3?'agitado':x.d>0?'alta':'baixa'].push(x.R)}
-  return{n,media:m(R),tot,iguais,ult:ult.length,espia:soma(esp),cEspia:acum(esp),cLiq:acum(R),cBru:acum(f.map(x=>x.R+x.fee)),bruto:m(f.map(x=>x.R+x.fee)),custo:m(f.map(x=>x.fee)),
-    A:{n:A.length,m:m(A)},B:{n:B.length,m:m(B)},sorte:n?mel[30]:0,pSorte:n?mel.filter(x=>x>=tot).length/60:1,reg:Object.fromEntries(Object.entries(reg).map(([k,l])=>[k,{n:l.length,m:m(l)}]))};
-}
-return{CFG,auditoria,parseCSV,goldClosed,semPregao,mercado,indicators,momento,signal,simula,replay,batidas,stats,verdict,analise,direcao,lerBook,lerFluxo,zonas,gatilho,seFechar};
+return{CFG,parseCSV,goldClosed,semPregao,mercado,indicators,canal,rompe,replay,batidas,stats,verdict,analise,direcao,lerBook,lerFluxo,zonas,gatilho};
 })();
 if(typeof module!=='undefined')module.exports=Engine;
