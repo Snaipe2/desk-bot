@@ -70,18 +70,22 @@ function canal(b,i){let mx=-Infinity,mn=Infinity;for(let j=Math.max(0,i-CFG.k);j
 const rompe=(c,p)=>p>c.mx?1:p<c.mn?-1:0;
 // Refaz as operações como o robô: entra no toque, uma por vez, uma por lado em cada vela. Romper o outro lado fecha e inverte.
 // O custo entra na conta desde o começo, como no robô, que mede pelo preço de saída da corretora. Depois de andar 0,5R o stop vai para o lucro e segue 1R atrás. Dentro da vela, supõe abertura, extremo contrário, extremo a favor e fechamento.
-function replay(b,q,asset,from=CFG.warm,to=b.length){
+// contra (1 e 5 min): a vela que chega ao canal e fecha de volta dentro não rompeu; a seguinte abre contra o lado testado.
+function naoRompeu(b,k){const c=canal(b,k),x=b[k];if(x.x||rompe(c,x.c))return 0;const u=x.h>=c.mx,d=x.l<=c.mn;return u===d?0:u?-1:1}
+function replay(b,q,asset,from=CFG.warm,to=b.length,contra=false){
   const tr=[];let T=null,st=-1,mx=0;
   const fim=(p,why,j)=>{T.open=false;T.stop=T.e+T.d*st*T.r;T.R=T.d*(p-T.e)/T.r-T.fee;T.why=why;T.j=j;T.tx=b[j].t;T=null};
+  const entra=(D,e,i,nao)=>{const r=CFG.sl*q.atr[i-1],fee=CFG[asset].cost*e/r;st=fee-1;mx=0;
+    T={d:D,i,t:b[i].t,e,r,sl:e+D*st*r,prot:e+D*(CFG.prot+fee)*r,open:true,seguro:false,R:0,fee,nao};tr.push(T)};
   for(let i=from;i<to;i++){const x=b[i],C=canal(b,i),usou={};let p0=x.o;
+    if(contra&&!x.x&&!rompe(C,x.o)){const D=naoRompeu(b,i-1);if(D){if(T&&T.d===-D)fim(x.o,'Não rompeu, inverteu',i);if(!T){usou[D]=true;entra(D,x.o,i,true)}}}
     for(const p1 of x.c>=x.o?[x.o,x.l,x.h,x.c]:[x.o,x.h,x.l,x.c]){
       for(const D of p1>p0?[1]:p1<p0?[-1]:[1,-1]){
         const nv=D>0?C.mx:C.mn,alem=y=>D*(p0-y)>0?p0:y,passa=D*(p1-nv)>0;
         if(T&&T.d===-D){const S=T.e+T.d*st*T.r,bate=D*(p1-S)>=0;
           if(bate&&(!passa||D*(S-nv)<=0)){const z=alem(S);fim(z,st>0?'Seguiu o lucro':'Stop',i);p0=z}
           else if(passa){const z=alem(nv);fim(z,'Rompeu o outro lado',i);p0=z}}
-        if(!T&&passa&&!usou[D]&&!x.x){const e=alem(nv),r=CFG.sl*q.atr[i-1],fee=CFG[asset].cost*e/r;usou[D]=true;st=fee-1;mx=0;p0=e;
-          T={d:D,i,t:x.t,e,r,sl:e+D*st*r,prot:e+D*(CFG.prot+fee)*r,open:true,seguro:false,R:0,fee};tr.push(T)}
+        if(!T&&passa&&!usou[D]&&!x.x){const e=alem(nv);usou[D]=true;p0=e;entra(D,e,i,false)}
         if(T&&T.d===D){mx=Math.max(mx,D*(p1-T.e)/T.r);if(mx>=CFG.prot+T.fee){T.seguro=true;st=Math.max(st,.05+T.fee,mx-CFG.atras)}}}
       p0=p1}}
   if(T)T.stop=T.e+T.d*st*T.r;return tr;
@@ -95,17 +99,17 @@ function stats(tr){
 }
 // Veredito para "agora", no preço ao vivo. idade = há quanto tempo o preço foi lido (ms).
 // Só o rompimento decide. vetos guarda apenas falta de mercado ou de preço, nunca opinião.
-function verdict(b,asset,now,price,idade=0,step=9e5,extra=[]){
-  const q=indicators(b),tr=replay(b,q,asset),st=stats(tr),n=b.length-1,i=n-1,C=canal(b,n);
+function verdict(b,asset,now,price,idade=0,step=9e5,extra=[],contra=false){
+  const q=indicators(b),tr=replay(b,q,asset,CFG.warm,b.length,contra),st=stats(tr),n=b.length-1,i=n-1,C=canal(b,n);
   const last=tr[tr.length-1],open=last&&last.open?last:null,side=C.mx-price<=price-C.mn?1:-1,r=CFG.sl*q.atr[i];
   const plano=d=>({d,e:price,r,sl:price-d*r,prot:price+d*CFG.prot*r});
-  const R={q,tr,st,bat:batidas(tr),open,side,canal:C,lugar:(price-C.mn)/((C.mx-C.mn)||1),price,atr:q.atr[i],rsi:q.rsi[i],adx:q.adx[i],vetos:[],action:'AGUARDAR',plan:{...plano(side),cond:true}};
+  const R={contra,q,tr,st,bat:batidas(tr),open,side,canal:C,lugar:(price-C.mn)/((C.mx-C.mn)||1),price,atr:q.atr[i],rsi:q.rsi[i],adx:q.adx[i],vetos:[],action:'AGUARDAR',plan:{...plano(side),cond:true}};
   if(open)R.run=open.d*(price-open.e)/open.r;
   if(asset==='XAU'&&goldClosed(now))R.vetos.push('Mercado do ouro fechado');
   else if(now-b[n].t>Math.max(3e5,step*8/3)||idade>9e4)R.vetos.push('Cotação atrasada');
   R.vetos.push(...extra);R.perdendo=st.n>=10&&st.exp<=0;
   if(open){R.side=open.d;
-    if(open.i===n){R.sinal={d:open.d,t:b[n].t,e:open.e,r};R.action=R.vetos.length?'VETO':'ENTRAR';R.plan={...plano(open.d),t:b[n].t,ate:b[n].t+step}}
+    if(open.i===n){R.sinal={d:open.d,t:b[n].t,e:open.e,r,nao:open.nao};R.action=R.vetos.length?'VETO':'ENTRAR';R.plan={...plano(open.d),t:b[n].t,ate:b[n].t+step}}
     else{R.action='DENTRO';R.plan={d:open.d,e:open.e,r:open.r,sl:open.stop,prot:open.prot,t:open.t}}}
   return R;
 }
@@ -155,6 +159,6 @@ function analise(b,q,price,dir=[1,4,24]){
   const i=b.length-2,atr=q.atr[i],a=q.atr.slice(-481,-1);
   return{dir:dir.map(h=>h>=24?direcao(b,h,9,21):direcao(b,h)),vol:atr/(a.reduce((s,x)=>s+x,0)/a.length),...niveis(b,price,atr),zonas:zonas(b,q,price),gat:gatilho(b,q,price)};
 }
-return{CFG,parseCSV,goldClosed,semPregao,mercado,indicators,canal,rompe,replay,batidas,stats,verdict,analise,direcao,lerBook,lerFluxo,zonas,gatilho};
+return{CFG,parseCSV,goldClosed,semPregao,mercado,indicators,canal,rompe,naoRompeu,replay,batidas,stats,verdict,analise,direcao,lerBook,lerFluxo,zonas,gatilho};
 })();
 if(typeof module!=='undefined')module.exports=Engine;

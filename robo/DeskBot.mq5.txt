@@ -5,7 +5,7 @@
 //| Quem liga e ajusta é o app. Conta real só se você liberar nele.  |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.50"
+#property version   "2.60"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -19,7 +19,7 @@ input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pe
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 
 #define CANAL   20           // velas do canal de resistência e suporte
-#define VERSAO  "2.5"
+#define VERSAO  "2.6"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -95,6 +95,27 @@ int Rompe(const Motor &m,const double preco)
       return(-1);
    return(0);
   }
+// Não rompeu: a última vela fechada chegou à resistência ou ao suporte e fechou de volta dentro do canal. Entra contra o lado testado.
+int NaoRompeu(const Motor &m)
+  {
+   int k=m.n-2;
+   if(k<CANAL+1)
+      return(0);
+   double a=m.h[k-1];
+   double b=m.l[k-1];
+   for(int i=k-CANAL;i<k;i++)
+     {
+      a=MathMax(a,m.h[i]);
+      b=MathMin(b,m.l[i]);
+     }
+   if(m.c[k]>a || m.c[k]<b)
+      return(0);
+   bool cima=m.h[k]>=a;
+   bool baixo=m.l[k]<=b;
+   if(cima==baixo)
+      return(0);
+   return(cima ? -1 : 1);
+  }
 //==================== FIM DO MOTOR =================================
 
 struct Config
@@ -105,6 +126,7 @@ struct Config
    bool     btc;
    int      tempo;
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
+   bool     contra;   // em 1 e 5 min, entra contra quando o preço testa o canal e não rompe
    double   risco;
    int      maxops;
    double   maxperda;
@@ -436,6 +458,14 @@ int TemPosicao(const string s)
    return(r);
   }
 
+// Entrar contra vale só em 1 e 5 min, nos primeiros segundos da vela seguinte
+bool Contra(const int x,const int tempo)
+  {
+   if(!cfg.contra || tempo>=15)
+      return(false);
+   return((long)TimeTradeServer()-(long)mo[x].t[mo[x].n-1]<=15);
+  }
+
 void Cuida(const int x)
   {
    string s=at[x].s;
@@ -471,8 +501,14 @@ void Cuida(const int x)
         }
       if(!Calcula(x,tempo))
          continue;
-      if(Rompe(mo[x],SymbolInfoDouble(s,SYMBOL_BID))==-d && !Fecha(t,0.0,"DeskBot rompimento",f))
-         erro="fechar no rompimento contrário: "+f;
+      int lado=Rompe(mo[x],SymbolInfoDouble(s,SYMBOL_BID));
+      if(lado==-d)
+        {
+         if(!Fecha(t,0.0,"DeskBot rompimento",f))
+            erro="fechar no rompimento contrário: "+f;
+        }
+      else if(lado==0 && Contra(x,tempo) && abriu<mo[x].t[mo[x].n-1] && NaoRompeu(mo[x])==-d && !Fecha(t,0.0,"DeskBot contra",f))
+         erro="fechar quando não rompeu: "+f;
      }
   }
 
@@ -621,6 +657,12 @@ void Procura(const int x,const string trava)
       return;
      }
    int d=Rompe(mo[x],q.bid);
+   bool contra=false;
+   if(d==0 && Contra(x,at[x].tempo))
+     {
+      d=NaoRompeu(mo[x]);
+      contra=d!=0;
+     }
    if(d==0)
      {
       at[x].motivo="esperando o rompimento";
@@ -647,10 +689,10 @@ void Procura(const int x,const string trava)
       at[x].motivo="mercado fechado ou cotação parada";
       return;
      }
-   if(JaUsou(s,vela,at[x].tempo,d))
+   if(JaUsou(s,vela,at[x].tempo,d) || (contra && JaUsou(s,vela,at[x].tempo,-d)))
      {
       at[x].acao="AGUARDAR";
-      at[x].motivo="este rompimento já teve entrada nesta vela";
+      at[x].motivo="já teve entrada nesta vela";
       return;
      }
    int casas=(int)SymbolInfoInteger(s,SYMBOL_DIGITS);
@@ -785,6 +827,8 @@ string Motivo(const ulong d,const double lucro,const int tam)
      }
    if(StringFind(c,"rompimento")>=0)
       return("Rompeu o outro lado");
+   if(StringFind(c,"contra")>=0)
+      return("Não rompeu, inverteu");
    if(StringFind(c,"momento")>=0)
       return("Momentum virou");
    if(StringFind(c,"vela")>=0)
@@ -879,6 +923,8 @@ void LeConfig(const string linha)
          cfg.loteouro=Num(v,0.01,1.0,0.01);
       if(k=="lotebtc")
          cfg.lotebtc=Num(v,0.01,1.0,0.01);
+      if(k=="contra")
+         cfg.contra=v=="1";
       if(k=="todas")
          cfg.todas=v=="1";
       if(k=="tempo")
@@ -1049,6 +1095,7 @@ int OnInit()
    cfg.btc=teste;
    cfg.tempo=TesteTempo;
    cfg.tempos=teste ? TesteTempos : 0;
+   cfg.contra=true;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
    cfg.maxperda=20.0;
