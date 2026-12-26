@@ -5,7 +5,7 @@
 //| app. Só abre ordem em conta real se você liberar no app.         |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.10"
+#property version   "2.20"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -18,6 +18,7 @@ input bool   TesteProtege= true;  // Só no testador: não deixar lucro virar pe
 input bool   TesteInicio = true;  // Só no testador: entrar só no começo da força
 input bool   TesteVela   = true;  // Só no testador: pegar o lucro na vela e fechar
 input bool   TesteSegue  = true;  // Só no testador: seguir o lucro até virar
+input bool   TesteVirada = true;  // Só no testador: entrar na virada do D+ e D-
 input int    TesteMinimo = 6;     // Só no testador: entrar a partir de quantas condições
 input int    TesteTempos = 0;     // Só no testador: soma dos tempos juntos (0 = só o TesteTempo)
 input double TesteRisco  = 1.0;   // Só no testador: risco por operação (%)
@@ -28,7 +29,7 @@ input bool   TesteIgual  = true;  // Só no testador: entrar igual à Carteira d
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 input int    TesteJuntas = 3;     // Só no testador: máximo de entradas abertas juntas
 
-#define VERSAO  "2.1"
+#define VERSAO  "2.2"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -345,6 +346,7 @@ struct Config
    bool     inicio;   // só entra com a força subindo e sem sinal de fraqueza
    bool     vela;     // entra em cada vela com oportunidade e fecha no fim dela, se houver lucro
    bool     segue;    // D+ e D- escolhem o lado e o stop acompanha o lucro até o preço virar
+   bool     virada;   // aceita entrada contra a tendência quando D+ e D- viram
    int      minimo;   // condições para entrar: 7 = regra, 6 ou 5 = oportunidades
    double   risco;
    int      maxops;
@@ -677,6 +679,8 @@ bool Calcula(const int x,const int tempo)
    at[x].vela=r[n-1].time;
    int i=n-2;
    at[x].lado=mo[x].e50[i]>mo[x].e200[i] ? 1 : -1;
+   if(cfg.segue)      // o painel mostra o lado que D+ e D- apontam
+      at[x].lado=mo[x].pd[i]>mo[x].md[i] ? 1 : -1;
    at[x].cond=Condicoes(mo[x],i,at[x].lado);
    return(true);
   }
@@ -949,6 +953,20 @@ int Chance(const Motor &m,const int i,const int minimo)
    return(0);
   }
 
+// virada: D+ e D- mudaram de lado antes das médias. Pede ADX acima de 20 e subindo, recuo até a média de 21,
+// vela a favor do novo lado e nenhum sinal de fraqueza
+int Virada(const Motor &m,const int i)
+  {
+   int d=m.pd[i]>m.md[i] ? 1 : -1;
+   if(m.adx[i]<=20.0 || m.adx[i]<=m.adx[i-1] || Fraqueza(m,i,d)!=0)
+      return(0);
+   if(d*(m.c[i]-m.o[i])<=0.0 || d*(m.c[i]-m.e21[i])<=0.0 || m.h[i]-m.l[i]>3.0*m.atr[i])
+      return(0);
+   if((d>0 && m.l[i]>m.e21[i]) || (d<0 && m.h[i]<m.e21[i]))
+      return(0);
+   return(d);
+  }
+
 // já existe operação do robô aberta neste ativo e neste tempo?
 bool MesaOcupada(const string s,const int tempo)
   {
@@ -1012,6 +1030,8 @@ void Procura(const int x,const string trava)
       d=SinalForte(mo[x],k);
       if(d==0 && cfg.minimo<7)
          d=Chance(mo[x],k,cfg.minimo);
+      if(d==0 && cfg.segue && cfg.virada && cfg.minimo<7)
+         d=Virada(mo[x],k);
       if(d==0)
         {
          at[x].motivo=cfg.inicio && at[x].cond>=cfg.minimo ? "esperando a força começar" : "faltam condições";
@@ -1379,6 +1399,8 @@ void LeConfig(const string linha)
          cfg.vela=v=="1";
       if(k=="segue")
          cfg.segue=v=="1";
+      if(k=="virada")
+         cfg.virada=v=="1";
       if(k=="minimo")
          cfg.minimo=(int)Num(v,5,7,7);
       if(k=="tempos")
@@ -1555,6 +1577,7 @@ int OnInit()
    cfg.inicio=teste && TesteInicio;
    cfg.vela=teste && TesteVela;
    cfg.segue=teste && TesteSegue;
+   cfg.virada=teste && TesteVirada;
    cfg.minimo=teste ? TesteMinimo : 7;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
