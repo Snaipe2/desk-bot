@@ -77,20 +77,25 @@ const decide=(lado,tend,modo)=>modo===2&&lado!==tend?-lado:lado;
 // Tocou e não rompeu: a vela chegou ao nível e fechou de volta dentro do canal (exato: sem passar nem um centavo). A seguinte abre contra o lado tocado.
 function naoRompeu(b,k,exato=false){const c=canal(b,k),x=b[k];if(x.x||rompe(c,x.c))return 0;const u=exato?x.h===c.mx:x.h>=c.mx,d=exato?x.l===c.mn:x.l<=c.mn;return u===d?0:u?-1:1}
 // Refaz as operações como o robô: decide no toque, uma por vez, uma por lado em cada vela. O sinal contrário fecha e inverte.
+// conf: só entra quando a vela fecha e confirma (fechou fora, rompeu; tocou e fechou dentro, não rompeu), na abertura da seguinte.
 // Quem entrou por um nível (T.nv) e toca o outro lado do canal, fecha.
 // O custo entra na conta desde o começo, como no robô, que mede pelo preço de saída da corretora. Depois de andar 0,5R o stop
 // vai para o lucro e segue 1R atrás. Dentro da vela, supõe abertura, extremo contrário, extremo a favor e fechamento.
-function replay(b,q,asset,from=CFG.warm,to=b.length,modo=0){
+function replay(b,q,asset,from=CFG.warm,to=b.length,modo=0,conf=false){
   const tr=[];let T=null,st=-1,mx=0;
   const fim=(p,why,j)=>{T.open=false;T.stop=T.e+T.d*st*T.r;T.R=T.d*(p-T.e)/T.r-T.fee;T.why=why;T.j=j;T.tx=b[j].t;T=null};
   const entra=(D,e,i,tipo,nv)=>{const r=CFG.sl*q.atr[i-1],fee=CFG[asset].cost*e/r;st=fee-1;mx=0;
     T={d:D,i,t:b[i].t,e,r,sl:e+D*st*r,prot:e+D*(CFG.prot+fee)*r,open:true,seguro:false,R:0,fee,tipo,nv};tr.push(T)};
   const anda=p=>{mx=Math.max(mx,T.d*(p-T.e)/T.r);if(mx>=CFG.prot+T.fee){T.seguro=true;st=Math.max(st,.05+T.fee,mx-CFG.atras)}};
   for(let i=from;i<to;i++){const x=b[i],C=canal(b,i),usou={},tend=tendencia(q,i-1);let p0=x.o;
-    if(modo&&!x.x&&!rompe(C,x.o)){const D=naoRompeu(b,i-1,modo===2);if(D){if(T&&T.d===-D)fim(x.o,'Sinal contrário',i);if(!T){usou[D]=true;entra(D,x.o,i,'nao',-D)}}}
+    if(conf&&!x.x&&!b[i-1].x){
+      if(T&&modo!==2&&(T.nv<0?x.o>=C.mx:x.o<=C.mn)){anda(x.o);fim(x.o,'Tocou o outro lado',i)}
+      const F=rompe(canal(b,i-1),b[i-1].c),N=!F&&modo?naoRompeu(b,i-1,modo===2):0,D=F?decide(F,tend,modo):N;
+      if(D){if(T&&T.d===-D)fim(x.o,'Sinal contrário',i);if(!T)entra(D,x.o,i,F?(D===F?'segue':'volta'):'nao',F||-D)}}
+    if(!conf&&modo&&!x.x&&!rompe(C,x.o)){const D=naoRompeu(b,i-1,modo===2);if(D){if(T&&T.d===-D)fim(x.o,'Sinal contrário',i);if(!T){usou[D]=true;entra(D,x.o,i,'nao',-D)}}}
     for(const p1 of x.c>=x.o?[x.o,x.l,x.h,x.c]:[x.o,x.h,x.l,x.c]){
       for(const D of p1>p0?[1]:p1<p0?[-1]:[1,-1]){ // D = para onde o preço anda, X = lado da entrada se romper
-        const nv=D>0?C.mx:C.mn,X=decide(D,tend,modo),alem=y=>D*(p0-y)>0?p0:y,passa=D*(p1-nv)>0;
+        const nv=D>0?C.mx:C.mn,X=decide(D,tend,modo),alem=y=>D*(p0-y)>0?p0:y,passa=!conf&&D*(p1-nv)>0;
         const parou=lim=>{const S=T.e+T.d*st*T.r;if(D*(p1-S)<0||lim&&D*(S-nv)>0)return;const z=alem(S);fim(z,st>0?'Seguiu o lucro':'Stop',i);p0=z};
         if(T&&T.d===-D)parou(passa&&X===D);
         if(T&&modo!==2&&T.nv===-D&&D*(p1-nv)>=0){const z=alem(nv);if(T.d===D)anda(z);fim(z,'Tocou o outro lado',i);p0=z}
@@ -110,12 +115,12 @@ function stats(tr){
 }
 // Veredito para "agora", no preço ao vivo. idade = há quanto tempo o preço foi lido (ms).
 // Só o canal decide: rompeu, a favor; tocou e não rompeu, contra. vetos guarda apenas falta de mercado ou de preço, nunca opinião.
-function verdict(b,asset,now,price,idade=0,step=9e5,extra=[],modo=0){
-  const q=indicators(b),tr=replay(b,q,asset,CFG.warm,b.length,modo),st=stats(tr),n=b.length-1,i=n-1,C=canal(b,n);
+function verdict(b,asset,now,price,idade=0,step=9e5,extra=[],modo=0,conf=false){
+  const q=indicators(b),tr=replay(b,q,asset,CFG.warm,b.length,modo,conf),st=stats(tr),n=b.length-1,i=n-1,C=canal(b,n);
   const last=tr[tr.length-1],open=last&&last.open?last:null,perto=C.mx-price<=price-C.mn?1:-1,side=decide(perto,tendencia(q,i),modo),r=CFG.sl*q.atr[i];
   const plano=d=>({d,e:price,r,sl:price-d*r,prot:price+d*CFG.prot*r});
   const tend=tendencia(q,i);
-  const R={perto,modo,volta:modo===2,contra:modo===1,tend,cima:decide(1,tend,modo),baixo:decide(-1,tend,modo),q,tr,st,bat:batidas(tr),open,side,canal:C,lugar:(price-C.mn)/((C.mx-C.mn)||1),price,atr:q.atr[i],rsi:q.rsi[i],adx:q.adx[i],vetos:[],action:'AGUARDAR',plan:{...plano(side),cond:true}};
+  const R={perto,modo,conf,volta:modo===2,contra:modo===1,tend,cima:decide(1,tend,modo),baixo:decide(-1,tend,modo),q,tr,st,bat:batidas(tr),open,side,canal:C,lugar:(price-C.mn)/((C.mx-C.mn)||1),price,atr:q.atr[i],rsi:q.rsi[i],adx:q.adx[i],vetos:[],action:'AGUARDAR',plan:{...plano(side),cond:true}};
   if(open)R.run=open.d*(price-open.e)/open.r;
   if(asset==='XAU'&&goldClosed(now))R.vetos.push('Mercado do ouro fechado');
   else if(now-b[n].t>Math.max(3e5,step*8/3)||idade>9e4)R.vetos.push('Cotação atrasada');

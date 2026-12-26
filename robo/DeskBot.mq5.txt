@@ -5,7 +5,7 @@
 //| Quem liga e ajusta é o app. Conta real só se você liberar nele.  |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "3.10"
+#property version   "3.20"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -19,7 +19,7 @@ input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pe
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 
 #define CANAL   20           // velas do canal de resistência e suporte
-#define VERSAO  "3.1"
+#define VERSAO  "3.2"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -127,6 +127,21 @@ int NaoRompeu(const Motor &m,const bool exato)
       return(0);
    return(cima ? -1 : 1);
   }
+// Confirmação: a última vela fechada fechou fora do canal que valia para ela. 1 acima da resistência, -1 abaixo do suporte
+int FechouFora(const Motor &m)
+  {
+   int k=m.n-2;
+   if(k<CANAL+1)
+      return(0);
+   double a=m.h[k-1];
+   double b=m.l[k-1];
+   for(int i=k-CANAL;i<k;i++)
+     {
+      a=MathMax(a,m.h[i]);
+      b=MathMin(b,m.l[i]);
+     }
+   return(m.c[k]>a ? 1 : m.c[k]<b ? -1 : 0);
+  }
 //==================== FIM DO MOTOR =================================
 
 struct Config
@@ -138,6 +153,7 @@ struct Config
    int      tempo;
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
    bool     contra;   // entra contra quando o preço toca o canal e não rompe
+   bool     conf;     // só entra depois que a vela fecha e confirma
    bool     tend;     // a tendência decide se o rompimento continua ou volta
    double   risco;
    int      maxops;
@@ -470,10 +486,24 @@ int TemPosicao(const string s)
    return(r);
   }
 
+// Primeiros segundos da vela: é quando a vela anterior acabou de confirmar
+bool Inicio(const int x)
+  {
+   return((long)TimeTradeServer()-(long)mo[x].t[mo[x].n-1]<=15);
+  }
+
+// Nível rompido: com confirmação, vale o fechamento da vela; sem ela, vale o preço de agora
+int Lado(const int x,const double preco)
+  {
+   if(cfg.conf)
+      return(Inicio(x) ? FechouFora(mo[x]) : 0);
+   return(Rompe(mo[x],preco));
+  }
+
 // Lado da entrada: rompeu, entra a favor. Com a opção da tendência ligada, rompimento contra ela entra na volta
 int Decide(const int x,const double preco)
   {
-   int d=Rompe(mo[x],preco);
+   int d=Lado(x,preco);
    if(cfg.contra && cfg.tend && d!=0 && d!=mo[x].tend)
       return(-d);
    return(d);
@@ -484,7 +514,7 @@ bool Contra(const int x)
   {
    if(!cfg.contra)
       return(false);
-   return((long)TimeTradeServer()-(long)mo[x].t[mo[x].n-1]<=15);
+   return(Inicio(x));
   }
 
 // De qual nível veio a operação: 1 resistência, -1 suporte, 0 não sei. Fica escrito no comentário da ordem
@@ -540,7 +570,7 @@ void Cuida(const int x)
          continue;
         }
       int lado=Decide(x,agora);
-      if(lado==-d)
+      if(lado==-d && (!cfg.conf || abriu<mo[x].t[mo[x].n-1]))
         {
          if(!Fecha(t,0.0,"DeskBot rompimento",f))
             erro="fechar no rompimento contrário: "+f;
@@ -703,7 +733,7 @@ void Procura(const int x,const string trava)
      }
    if(d==0)
      {
-      at[x].motivo="esperando tocar o suporte ou a resistência";
+      at[x].motivo=cfg.conf && Rompe(mo[x],q.bid)!=0 ? "passou do nível, falta a vela fechar para confirmar" : "esperando tocar o suporte ou a resistência";
       return;
      }
    long agora=(long)TimeTradeServer();
@@ -727,7 +757,7 @@ void Procura(const int x,const string trava)
       at[x].motivo="mercado fechado ou cotação parada";
       return;
      }
-   if(JaUsou(s,vela,at[x].tempo,d) || (contra && JaUsou(s,vela,at[x].tempo,-d)))
+   if(JaUsou(s,vela,at[x].tempo,d) || ((contra || cfg.conf) && JaUsou(s,vela,at[x].tempo,-d)))
      {
       at[x].acao="AGUARDAR";
       at[x].motivo="já teve entrada nesta vela";
@@ -785,7 +815,7 @@ void Procura(const int x,const string trava)
    o.tp=tp;
    o.deviation=50;
    o.magic=(ulong)(MAGICO+tam*TAMANHO+at[x].tempo);
-   int nivel=contra ? -d : Rompe(mo[x],q.bid);
+   int nivel=contra ? -d : Lado(x,q.bid);
    o.comment="DeskBot "+I(at[x].tempo)+(nivel>0 ? " R" : " S");
    string f="";
    confirmar=true;
@@ -1111,6 +1141,8 @@ void LeConfig(const string linha)
          cfg.lotebtc=Num(v,0.01,1.0,0.01);
       if(k=="contra")
          cfg.contra=v=="1";
+      if(k=="conf")
+         cfg.conf=v=="1";
       if(k=="tend")
          cfg.tend=v=="1";
       if(k=="todas")
@@ -1304,6 +1336,7 @@ int OnInit()
    cfg.tempos=teste ? TesteTempos : 0;
    cfg.contra=true;
    cfg.tend=false;
+   cfg.conf=true;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
    cfg.maxperda=20.0;
