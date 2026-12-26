@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
 //| Desk Bot - robô para MetaTrader 5                                |
-//| Mesma regra do app: canal de 20 velas. Rompeu a favor da         |
-//| tendência, segue; contra a tendência, entra na volta.            |
+//| Regra: rompeu a resistência compra, não rompeu vende. Rompeu o   |
+//| suporte vende, não rompeu compra. Tocou o outro lado, fecha.     |
 //| Quem liga e ajusta é o app. Conta real só se você liberar nele.  |
 //+------------------------------------------------------------------+
 #property copyright "Desk Bot"
-#property version   "2.90"
+#property version   "3.00"
 #property description "Cole em Codigo o código de conexão que o app mostra."
 #property description "Ferramentas > Opções > Expert Advisors: permita WebRequest para o endereço que o app mostra."
 
@@ -19,7 +19,7 @@ input double TesteLote   = 0.0;   // Só no testador: lote fixo (0 = calcular pe
 input bool   TesteTodas  = true;  // Só no testador: não pular nenhuma entrada
 
 #define CANAL   20           // velas do canal de resistência e suporte
-#define VERSAO  "2.9"
+#define VERSAO  "3.0"
 #define MAGICO  26120000
 #define AQUECE  800
 #define BARRAS  5000
@@ -105,8 +105,9 @@ int Rompe(const Motor &m,const double preco)
       return(-1);
    return(0);
   }
-// Não rompeu: a última vela fechada tocou a resistência ou o suporte sem passar. Entra contra o lado tocado.
-int NaoRompeu(const Motor &m)
+// Não rompeu: a última vela fechada chegou à resistência ou ao suporte e fechou de volta dentro do canal. Entra contra o lado tocado.
+// exato: só vale se encostou no nível sem passar dele (usado quando a tendência decide o rompimento).
+int NaoRompeu(const Motor &m,const bool exato)
   {
    int k=m.n-2;
    if(k<CANAL+1)
@@ -120,8 +121,8 @@ int NaoRompeu(const Motor &m)
      }
    if(m.c[k]>a || m.c[k]<b)
       return(0);
-   bool cima=MathAbs(m.h[k]-a)<0.0000001;
-   bool baixo=MathAbs(m.l[k]-b)<0.0000001;
+   bool cima=exato ? MathAbs(m.h[k]-a)<0.0000001 : m.h[k]>=a;
+   bool baixo=exato ? MathAbs(m.l[k]-b)<0.0000001 : m.l[k]<=b;
    if(cima==baixo)
       return(0);
    return(cima ? -1 : 1);
@@ -136,7 +137,8 @@ struct Config
    bool     btc;
    int      tempo;
    int      tempos;   // tempos ligados juntos, um bit para cada; 0 = só o cfg.tempo
-   bool     contra;   // decide se o rompimento continua ou volta; desligado, segue sempre
+   bool     contra;   // entra contra quando o preço toca o canal e não rompe
+   bool     tend;     // a tendência decide se o rompimento continua ou volta
    double   risco;
    int      maxops;
    double   maxperda;
@@ -468,11 +470,11 @@ int TemPosicao(const string s)
    return(r);
   }
 
-// Lado da entrada: rompeu a favor da tendência, deve continuar; contra a tendência, deve voltar
+// Lado da entrada: rompeu, entra a favor. Com a opção da tendência ligada, rompimento contra ela entra na volta
 int Decide(const int x,const double preco)
   {
    int d=Rompe(mo[x],preco);
-   if(cfg.contra && d!=0 && d!=mo[x].tend)
+   if(cfg.contra && cfg.tend && d!=0 && d!=mo[x].tend)
       return(-d);
    return(d);
   }
@@ -483,6 +485,14 @@ bool Contra(const int x)
    if(!cfg.contra)
       return(false);
    return((long)TimeTradeServer()-(long)mo[x].t[mo[x].n-1]<=15);
+  }
+
+// De qual nível veio a operação: 1 resistência, -1 suporte, 0 não sei. Fica escrito no comentário da ordem
+int Origem(const string c)
+  {
+   if(StringFind(c,"DeskBot ")!=0)
+      return(0);
+   return(StringFind(c," R")>0 ? 1 : StringFind(c," S")>0 ? -1 : 0);
   }
 
 void Cuida(const int x)
@@ -520,13 +530,22 @@ void Cuida(const int x)
         }
       if(!Calcula(x,tempo))
          continue;
-      int lado=Decide(x,SymbolInfoDouble(s,SYMBOL_BID));
+      double agora=SymbolInfoDouble(s,SYMBOL_BID);
+      int de=Origem(PositionGetString(POSITION_COMMENT));
+      // entrou por um nível e tocou o outro lado do canal: fecha
+      if(!cfg.tend && agora>0.0 && mo[x].n>CANAL+2 && ((de<0 && agora>=Resistencia(mo[x])) || (de>0 && agora<=Suporte(mo[x]))))
+        {
+         if(!Fecha(t,0.0,"DeskBot outro lado",f))
+            erro="fechar no outro lado: "+f;
+         continue;
+        }
+      int lado=Decide(x,agora);
       if(lado==-d)
         {
          if(!Fecha(t,0.0,"DeskBot rompimento",f))
             erro="fechar no rompimento contrário: "+f;
         }
-      else if(lado==0 && Contra(x) && abriu<mo[x].t[mo[x].n-1] && NaoRompeu(mo[x])==-d && !Fecha(t,0.0,"DeskBot contra",f))
+      else if(lado==0 && Contra(x) && abriu<mo[x].t[mo[x].n-1] && NaoRompeu(mo[x],cfg.tend)==-d && !Fecha(t,0.0,"DeskBot contra",f))
          erro="fechar quando não rompeu: "+f;
      }
   }
@@ -679,7 +698,7 @@ void Procura(const int x,const string trava)
    bool contra=false;
    if(d==0 && Contra(x))
      {
-      d=NaoRompeu(mo[x]);
+      d=NaoRompeu(mo[x],cfg.tend);
       contra=d!=0;
      }
    if(d==0)
@@ -766,7 +785,8 @@ void Procura(const int x,const string trava)
    o.tp=tp;
    o.deviation=50;
    o.magic=(ulong)(MAGICO+tam*TAMANHO+at[x].tempo);
-   o.comment="DeskBot "+I(at[x].tempo);
+   int nivel=contra ? -d : Rompe(mo[x],q.bid);
+   o.comment="DeskBot "+I(at[x].tempo)+(nivel>0 ? " R" : " S");
    string f="";
    confirmar=true;
    if(Envia(o,f))
@@ -942,6 +962,8 @@ string Motivo(const ulong d,const double lucro,const int tam)
          return(tam>=2 ? "Seguiu o lucro até virar" : "Stop já no lucro");
       return("Stop");
      }
+   if(StringFind(c,"outro lado")>=0)
+      return("Tocou o outro lado");
    if(StringFind(c,"rompimento")>=0)
       return("Sinal contrário");
    if(StringFind(c,"contra")>=0)
@@ -1042,6 +1064,8 @@ void LeConfig(const string linha)
          cfg.lotebtc=Num(v,0.01,1.0,0.01);
       if(k=="contra")
          cfg.contra=v=="1";
+      if(k=="tend")
+         cfg.tend=v=="1";
       if(k=="todas")
          cfg.todas=v=="1";
       if(k=="tempo")
@@ -1215,6 +1239,7 @@ int OnInit()
    cfg.tempo=TesteTempo;
    cfg.tempos=teste ? TesteTempos : 0;
    cfg.contra=true;
+   cfg.tend=false;
    cfg.risco=TesteRisco;
    cfg.maxops=50;
    cfg.maxperda=20.0;
