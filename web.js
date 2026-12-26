@@ -21,6 +21,19 @@ async function velas(k,tf,n,desde){const u=k==='XAU'?'https://fapi.binance.com/f
   const m=new Map();for(const x of l.flat())m.set(x[0],{t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5]});return[...m.values()].filter(b=>b.c>0).sort((a,b)=>a.t-b.t)}
 async function api(o,ms=45e3){const t=g(K);let r;try{r=await fetch(SERV,{method:'POST',headers:{'content-type':'application/json',...(t?{authorization:'Bearer '+t}:{})},body:JSON.stringify(o),signal:AbortSignal.timeout(ms)})}catch{throw Error('Sem resposta do servidor')}
   const j=await r.json().catch(()=>({}));if(r.ok)return j;const e=Error(j.erro||'Servidor respondeu '+r.status);if(r.status===401&&o.a!=='entrar'){s(K,'');e.senha=true}throw e}
-window.DeskWeb={velas,api,ref:'whwrbaveqqgjnocasiex',chave:'sb_publishable_dkHz8eA-DWYzDukhRkJlJw_z89zMahG',dentro:()=>!!g(K),async entra(senha){s(K,(await api({a:'entrar',senha})).sessao)},async sai(){try{await api({a:'sair'})}catch{}s(K,'')},td:()=>!!g(KT),poeTd:v=>s(KT,v)};
+// Preço em tempo real: cada negócio do BTC e cada mudança de compra/venda do ouro, assim que a corretora manda.
+// Se a conexão cair, tenta de novo sozinha; enquanto isso, o app volta a perguntar o preço.
+function vivo(cb){let w,vig,esp=1e3,ult=0;
+  const liga=()=>{clearInterval(vig);try{w=new WebSocket('wss://stream.crypto.com/exchange/v1/market')}catch{return}const eu=w;let ini=0;ult=Date.now();
+    w.onopen=()=>{ini=setTimeout(()=>{if(eu.readyState===1)eu.send(JSON.stringify({id:1,method:'subscribe',params:{channels:['trade.BTC_USDT','ticker.XAUUSD-PERP']},nonce:Date.now()}))},1e3)};
+    w.onmessage=e=>{ult=Date.now();let m;try{m=JSON.parse(e.data)}catch{return}
+      if(m.method==='public/heartbeat')return eu.send(JSON.stringify({id:m.id,method:'public/respond-heartbeat'}));
+      const x=m.result;if(!x?.data?.length)return;esp=1e3;
+      if(x.channel==='trade'&&x.instrument_name==='BTC_USDT')cb('BTC',x.data.map(d=>({p:+d.p,t:+d.t})).filter(d=>d.p>0&&d.t>0).sort((a,b)=>a.t-b.t));
+      if(x.channel==='ticker'&&x.instrument_name==='XAUUSD-PERP'){const d=x.data.at(-1),b=+d.b,k=+d.k;if(b>0&&k>=b)cb('XAU',[{p:(b+k)/2,t:+d.t||Date.now()}])}};
+    w.onclose=()=>{clearTimeout(ini);if(eu!==w)return;clearInterval(vig);setTimeout(liga,esp);esp=Math.min(3e4,esp*2)};
+    vig=setInterval(()=>{if(Date.now()-ult>45e3)eu.close()},5e3)};
+  liga()}
+window.DeskWeb={velas,vivo,api,ref:'whwrbaveqqgjnocasiex',chave:'sb_publishable_dkHz8eA-DWYzDukhRkJlJw_z89zMahG',dentro:()=>!!g(K),async entra(senha){s(K,(await api({a:'entrar',senha})).sessao)},async sai(){try{await api({a:'sair'})}catch{}s(K,'')},td:()=>!!g(KT),poeTd:v=>s(KT,v)};
 window.claude={use:async n=>n==='mcp'?{callTool:async(srv,t,i)=>{if(!T[t])throw Error('indisponível');return{payload:await T[t](i)}}}:null};
 })();

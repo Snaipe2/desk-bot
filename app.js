@@ -160,11 +160,27 @@ async function btcTD(a){
   const m=new Map(h.map(b=>[b.t,b.c])),d=nb.slice(0,-1).filter(b=>m.has(b.t)).map(b=>b.c-m.get(b.t)).sort((x,y)=>x-y),s=d.length?d[d.length>>1]:0;
   const x={step:a.step,bars:h.map(b=>({t:b.t,o:b.o+s,h:b.h+s,l:b.l+s,c:b.c+s,v:b.v}))};if(!patch(x,nb))throw new Error('Histórico do BTC incompleto');a.bars=x.bars;a.sem=false;
   a.price=nb.at(-1).c;a.at=Date.now();a.err=''}
-async function candBTC(a){const nb=crBars(await call(CR,'get_candlestick',{instrument_name:'BTC_USDT',timeframe:a.tf}));if(nb.length&&!patch(a,nb))await loadBTC(a)}
+async function candBTC(a){const nb=crBars(await call(CR,'get_candlestick',{instrument_name:'BTC_USDT',timeframe:a.tf}));if(nb.length&&!patch(a,nb))await loadBTC(a);if(aoVivo('BTC')&&a.bars)poe(a,VIVO.BTC.p,VIVO.BTC.t)}
+/* ---------- preço em tempo real ---------- */
+const VIVO={BTC:null,XAU:null},aoVivo=k=>!!VIVO[k]&&Date.now()-VIVO[k].h<1e4;
+// Põe um preço na vela certa. Devolve true quando abriu vela nova
+function poe(a,p,t){const L=a.bars.at(-1),s=abre(a,t);if(t<L.t||s-L.t>a.step)return false;
+  a.price=p;a.at=Date.now();a.err='';if(s>L.t){a.bars.push({t:s,o:p,h:p,l:p,c:p,v:0});return true}
+  L.c=p;L.h=Math.max(L.h,p);L.l=Math.min(L.l,p);return false}
+// o desenho segue o preço a cada quadro; a análise é refeita no máximo uma vez por segundo, ou na hora se abriu vela
+function analisaVivo(a,nova){const n=Date.now();if(!a.v||a.run||!nova&&n-(a.cv||0)<1e3)return;a.cv=n;compute(a)}
+function chegou(k,l){const a=ativos()[k],u=VIVO[k]?.t||0,h=Date.now();l=l.filter(x=>x.t>=u);if(!l.length)return;
+  VIVO[k]={...l.at(-1),h};if(!a?.bars)return;let nova=false;
+  if(k==='BTC')for(const x of l)nova=poe(a,x.p,x.t)||nova;
+  else{if(a.run)return;const n=a.bars.length;if(!precoOuro(a,SC.XAU))return;nova=a.bars.length>n}
+  analisaVivo(a,nova)}
+// sem a conexão em tempo real (dentro do Claude, ou se ela cair), pergunta o preço do BTC a cada segundo
+let rap=0,rapN=0;async function rapido(){const a=cur(),n=Date.now();if(!mcp||document.hidden||rap||n<rapN||a.k!=='BTC'||!a.bars||a.run||aoVivo('BTC'))return;
+  rap=1;try{const p=+(await call(CR,'get_ticker',{instrument_name:'BTC_USDT'})).last;if(p>0&&!a.run&&!aoVivo('BTC'))analisaVivo(a,poe(a,p,Date.now()))}catch(e){rapN=Date.now()+1e4}finally{rap=0}}
 async function tickBTC(a){
   const[t,b,r]=await Promise.all([call(CR,'get_ticker',{instrument_name:'BTC_USDT'}),call(CR,'get_book',{instrument_name:'BTC_USDT',depth:50}),call(CR,'get_trades',{instrument_name:'BTC_USDT',count:50})]);
   const p=+t.last;if(!(p>0))return;
-  a.book=b;a.trades=r.data||[];a.price=p;a.at=Date.now();
+  a.book=b;a.trades=r.data||[];if(aoVivo('BTC')){a.err='';return}a.price=p;a.at=Date.now();
   const s=abre(a),L=a.bars.at(-1);
   if(s>L.t)a.bars.push({t:s,o:p,h:p,l:p,c:p,v:0});else{L.c=p;L.h=Math.max(L.h,p);L.l=Math.min(L.l,p)}
   a.err=''}
@@ -175,10 +191,10 @@ const med=l=>[...l].sort((x,y)=>x-y)[l.length>>1];
 const fresco=(t,s)=>Date.now()-t<s*1e3;
 // cada leitura no seu ritmo; uma falha não derruba as outras
 async function ler(s,nome,cada,fn){const n=Date.now();if(n-(s.last[nome]||0)<cada)return;s.last[nome]=n;try{await fn();delete s.er[nome]}catch(e){s.er[nome]=e.message}}
-function precoOuro(a,s){ // preço do ouro à vista ao vivo: meio do book do futuro + diferença medida contra o Twelve Data
-  if(a.parado||(a.sem?a.dif==null:!s.dif.length)||!s.book||!fresco(s.bt,10)||!a.td||Date.now()-a.td>6e5||E.goldClosed(Date.now()))return;
-  const p=s.book.meio+(a.sem?a.dif:med(s.dif));if(Math.abs(p/a.tdp-1)>(Date.now()-a.td<7e4?.005:.02))return;
-  const L=a.bars.at(-1);a.price=p;a.at=s.bt;if(Date.now()<L.t+a.step){L.c=p;L.h=Math.max(L.h,p);L.l=Math.min(L.l,p)}return true}
+function precoOuro(a,s){const viv=aoVivo('XAU'),t0=viv?VIVO.XAU.h:s.bt,meio=viv?VIVO.XAU.p:s.book?.meio; // preço do ouro à vista ao vivo: meio do book do futuro + diferença medida contra o Twelve Data
+  if(a.parado||(a.sem?a.dif==null:!s.dif.length)||!meio||!fresco(t0,10)||!a.td||Date.now()-a.td>6e5||E.goldClosed(Date.now()))return;
+  const p=meio+(a.sem?a.dif:med(s.dif));if(Math.abs(p/a.tdp-1)>(Date.now()-a.td<7e4?.005:.02))return;
+  const L=a.bars.at(-1),ag=abre(a);a.price=p;a.at=t0;if(ag===L.t){L.c=p;L.h=Math.max(L.h,p);L.l=Math.min(L.l,p)}else if(viv&&ag-L.t===a.step)a.bars.push({t:ag,o:p,h:p,l:p,c:p,v:0});return true}
 async function medeOuro(a){const s=SC.XAU;a.td=Date.now();a.tdp=a.bars.at(-1).c;
   if(!fresco(s.bt,10))try{const b=E.lerBook(await call(CR,'get_book',{instrument_name:s.i,depth:50}));if(b){s.book=b;s.bt=Date.now()}}catch(e){}
   if(Date.now()-a.td>15e3||a.fonte!==TD)return;
@@ -187,7 +203,7 @@ async function medeOuro(a){const s=SC.XAU;a.td=Date.now();a.tdp=a.bars.at(-1).c;
 async function varrer(){
   const a=cur(),s=SC[a.k],n=()=>Date.now();if(!a.bars)return;
   await Promise.all([
-    ler(s,'book',5e3,async()=>{const b=E.lerBook(await call(CR,'get_book',{instrument_name:s.i,depth:50}));if(!b)throw new Error(CR+': book vazio');s.book=b;s.bt=n()}),
+    ler(s,'book',a.k==='XAU'&&!aoVivo('XAU')?1500:5e3,async()=>{const b=E.lerBook(await call(CR,'get_book',{instrument_name:s.i,depth:50}));if(!b)throw new Error(CR+': book vazio');s.book=b;s.bt=n()}),
     ler(s,'flow',1e4,async()=>{s.flow=E.lerFluxo((await call(CR,'get_trades',{instrument_name:s.i,count:150}))?.data,n());s.ft=n()}),
     ler(s,'tk',1e4,async()=>{const t=await call(CR,'get_ticker',{instrument_name:s.i});s.tk={last:+t.last,ch:+t.change*100,hi:+t.high,lo:+t.low,usd:+t.volume_value,oi:+t.open_interest};s.oi=[...s.oi,{t:n(),v:s.tk.oi}].filter(x=>n()-x.t<36e5)}),
     ler(s,'vol'+a.tf,6e4,async()=>{const v=crBars(await call(CR,'get_candlestick',{instrument_name:s.i,timeframe:a.tf}));if(v.length>21){const m=v.slice(-22,-2).reduce((t,x)=>t+x.v,0)/20;s.vol[a.tf]={x:m?v.at(-2).v/m:0,q:v.at(-2).v}}}),
@@ -417,7 +433,8 @@ function legenda(){const a=cur(),v=a.v;if(!v||!pro())return;const i=G.hover??a.b
 function drawPro(now){const a=cur();geo=null;$('vazio').hidden=!!a.v;
   if(!a.v){$('vazio').textContent=a.err?'Sem dados deste ativo':'Carregando velas…';$('pro').style.visibility='hidden';$('leg').textContent=legenda.h='';$('subs').textContent=legenda.s='';$('conta').hidden=true;return}
   $('pro').style.visibility='';
-  const k=a.k+a.tf+a.src;if(view.k!==k||calm){view.p=a.price;view.k=k}view.p+=(a.price-view.p)*.15;if(Math.abs(view.p-a.price)<.005)view.p=a.price;
+  const k=a.k+a.tf+a.src;view.k=k;view.p=a.price; // sem animação: o preço pula na hora, como no MetaTrader
+  const tx=px(a.price);if($('cPrice').textContent!==tx){$('cPrice').textContent=tx;$('cPrice').className='num '+(a.price>=a.bars.at(-1).o?'up':'dn')}
   G.pinta(a,now,view.p);legenda();
   const N=50,n=a.bars.length,W=G.larg();geo={N,W,x:i=>G.x(n-N+i)??W/2,y:p=>G.y(p)??100};
   // preço e tempo até a vela fechar, numa caixa só no eixo
@@ -498,7 +515,7 @@ function panels(){
   $('cState').hidden=a.k==='XAU'&&E.goldClosed(Date.now());$('cState').textContent=a.k==='XAU'&&E.goldClosed(Date.now())?'mercado fechado':v.action==='ENTRAR'?'entrada ao vivo':'procurando entrada';
   if(pro()){ferr2(a);$('ohlc').textContent='';const r=Date.now()-864e5,b0=a.bars.find(b=>b.t>=(a.step>=864e5?L.t:r))||a.bars[0],d=a.price-b0.o;
     $('cVar').textContent=(d>=0?'+':'−')+fmt(Math.abs(d))+' ('+(d>=0?'+':'−')+fmt(Math.abs(d/b0.o*100))+'%) 24 h';$('cVar').className='num '+(d>=0?'up':'dn');
-    $('cFonte').textContent=a.k==='BTC'?'Crypto.com':a.sem||a.src==='BN'?'futuro de ouro':a.fonte===TD?'à vista, Twelve Data':'futuro ajustado ao à vista'}else $('ohlc').textContent=`A ${px(L.o)}  M ${px(L.h)}  m ${px(L.l)}`;
+    $('cFonte').textContent=a.k==='BTC'?'Crypto.com':a.sem||a.src==='BN'?'futuro de ouro':a.fonte===TD?'à vista, Twelve Data':'futuro ajustado ao à vista';if(aoVivo(a.k))$('cFonte').textContent+=' · tempo real'}else $('ohlc').textContent=`A ${px(L.o)}  M ${px(L.h)}  m ${px(L.l)}`;
   
   const M=soma(a,mes()),ini=curve(a)[0].t,nomeMes=($('pfRange').textContent=tfn()+' · '+dm(ini)+' a '+dm(Date.now()),new Date().toLocaleDateString('pt-BR',{month:'long'}));
   $('pdm').innerHTML=[['Hoje',soma(a,hoje())],['Mês de '+nomeMes+(ini>mes()?' (desde '+dm(ini)+')':''),M]].map(([t,z])=>`<div><span>${t}</span><b class="${!z.n?'':z.r>=0?'up':'dn'}">${z.n?sg(z.r):usd(0)}</b><small>${z.n?`Com lucro (${z.tp}) <i class="up">${sg(z.g)}</i><br>Com perda (${z.sl}) <i class="dn">${usd(z.p)}</i>`:'Nenhuma operação fechada'}</small></div>`).join('');
@@ -620,6 +637,7 @@ function loop(){
     const gap=document.hidden&&!nova&&!ja?(b?2e4:3e4):!a.bars?6e4:b?(ja?3e3:on?5e3:2e4):nova||ja?15e3:3e4;if(n-(a.try||0)<gap)continue;a.try=n;
     guard(a,!a.bars?()=>(b?loadBTC:loadXAU)(a):b?async()=>{if(n-(a.cand||0)>3e4||(virou&&(a.cand||0)<ini+3e3)){a.cand=n;await candBTC(a)}await tickBTC(a)}:()=>tickXAU(a))}
 }
+W?.vivo?.(chegou);setInterval(rapido,1e3);
 let vRun=false;setInterval(async()=>{if(!mcp||document.hidden||vRun)return;vRun=true;try{await varrer()}catch(e){}finally{vRun=false}},1000);
 // Ronda contínua: até dois agentes por vez no gráfico, cada um lendo a sua parte. No fim, CHIEF junta tudo.
 let vez=0;function idle(){const a=cur();
